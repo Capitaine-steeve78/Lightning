@@ -8,6 +8,9 @@
 
 # Lightning
 
+> [!caution]
+> Lightning is still under development and may contain bugs or invalid commands. We strongly advise against using it in production at this time.
+
 Lightning is a Windows-first command-line deployment tool for sending a
 development project to a Linux machine running `systemd`. It uses SSH, Git
 snapshots, controlled archives, health checks, and automatic rollback.

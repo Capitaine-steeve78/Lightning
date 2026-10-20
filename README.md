@@ -1,3 +1,11 @@
+<p align="center">
+  <img
+    src="Lightning2K.png"
+    alt="Lightning"
+    width="256"
+  >
+</p>
+
 # Lightning
 
 Lightning is a Windows-first command-line deployment tool for sending a

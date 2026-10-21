@@ -47,23 +47,23 @@ def _transport_for(config):
 
 @app.callback()
 def callback() -> None:
-    """Lightning deployment CLI. Use 'light help' for available commands."""
+    """Lightning deployment CLI. Use 'ltng help' for available commands."""
 
 
 @app.command("help")
 def help_command(command: str | None = typer.Argument(None)) -> None:
     """Show general help or detailed help for one command."""
     root = get_command(app)
-    context = Context(root, info_name="light")
+    context = Context(root, info_name="ltng")
     if command is None:
         typer.echo(root.get_help(context))
         return
-    command_context = Context(root, info_name="light")
+    command_context = Context(root, info_name="ltng")
     command_object = root.get_command(command_context, command)
     if command_object is None:
         typer.echo(UNKNOWN_COMMAND.format(command=command), err=True)
         raise typer.Exit(2)
-    typer.echo(command_object.get_help(Context(command_object, info_name=f"light {command}")))
+    typer.echo(command_object.get_help(Context(command_object, info_name=f"ltng {command}")))
 
 
 @app.command("doctor")

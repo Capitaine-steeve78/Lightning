@@ -80,7 +80,7 @@ def rollback(
     lock = lock_payload("rollback", target, host, user)
     lock_result = transport.run(create_lock_command(root, lock))
     if lock_result.returncode != 0:
-        raise RollbackError("Another operation is in progress; run 'light unlock' if it crashed.")
+        raise RollbackError("Another operation is in progress; run 'ltng unlock' if it crashed.")
     try:
         transport.upload_stream(
             io.BytesIO(journal_line({

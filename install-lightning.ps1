@@ -39,5 +39,5 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host ""
 Write-Host "Lightning is installed globally."
-Write-Host "Open a new PowerShell window if 'light' is not recognized yet."
-Write-Host "Try: light --help"
+Write-Host "Open a new PowerShell window if 'ltng' is not recognized yet."
+Write-Host "Try: ltng --help"

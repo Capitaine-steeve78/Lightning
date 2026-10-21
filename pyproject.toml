@@ -19,7 +19,7 @@ dev = ["pytest>=8.0"]
 
 [project.scripts]
 lightning = "lightning_deploy.cli:main"
-light = "lightning_deploy.cli:main"
+ltng = "lightning_deploy.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.8.0,<0.9.0"]

@@ -15,10 +15,10 @@ Lightning is a Windows-first command-line deployment tool for sending a
 development project to a Linux machine running `systemd`. It uses SSH, Git
 snapshots, controlled archives, health checks, and automatic rollback.
 
-Lightning has two equivalent commands:
+Lightning provides two equivalent commands:
 
 ```powershell
-light ...
+ltng ...
 lightning ...
 ```
 
@@ -106,7 +106,7 @@ uv tool install $wheel --force
 Verify both aliases:
 
 ```powershell
-light --help
+ltng --help
 lightning --help
 ```
 
@@ -116,7 +116,7 @@ Run `init` from the directory that contains the application:
 
 ```powershell
 cd C:\work\my-service
-light init
+ltng init
 ```
 
 Interactive initialization asks for the target host and SSH user. It creates
@@ -126,7 +126,7 @@ writes `lightning.conf`, and registers the project locally.
 For a non-interactive local setup that does not contact the target:
 
 ```powershell
-light init `
+ltng init `
   --name "My Service" `
   --runtime python `
   --host 192.0.2.10 `
@@ -183,19 +183,19 @@ environment variables, the build command, and the health check.
 Validate the local setup first:
 
 ```powershell
-light doctor
+ltng doctor
 ```
 
 Create a deployment:
 
 ```powershell
-light deploy
+ltng deploy
 ```
 
 Preview the local snapshot and generated systemd unit without connecting:
 
 ```powershell
-light deploy --dry-run
+ltng deploy --dry-run
 ```
 
 If the target directory already contains files and no Lightning manifest,
@@ -203,7 +203,7 @@ Lightning refuses to continue. Explicitly adopt it only after reviewing the
 backup behavior:
 
 ```powershell
-light deploy --adopt
+ltng deploy --adopt
 ```
 
 The deployment pipeline creates an isolated Git snapshot, uploads a controlled
@@ -216,7 +216,7 @@ remote manifest and JSONL history.
 Deploy after filesystem changes:
 
 ```powershell
-light deploy --watch
+ltng deploy --watch
 ```
 
 Watch mode waits two seconds after the last event, ignores internal folders
@@ -229,27 +229,27 @@ as `0.1.0.w1`. It stops on `Ctrl+C` or on the first failed deployment.
 Restore the last healthy version:
 
 ```powershell
-light rollback
+ltng rollback
 ```
 
 Restore a named version:
 
 ```powershell
-light rollback 0.1.0 --yes
+ltng rollback 0.1.0 --yes
 ```
 
 Preview a rollback:
 
 ```powershell
-light rollback --dry-run
+ltng rollback --dry-run
 ```
 
 If a process crashed while holding the remote lock, inspect and remove it
 explicitly:
 
 ```powershell
-light unlock
-light unlock --yes
+ltng unlock
+ltng unlock --yes
 ```
 
 ## Project registry and status
@@ -259,12 +259,12 @@ Lightning stores the local registry in
 directory.
 
 ```powershell
-light projects list
-light status
-light status --check
-light status "My Service"
-light projects relink "My Service" C:\work\my-service
-light projects forget "My Service"
+ltng projects list
+ltng status
+ltng status --check
+ltng status "My Service"
+ltng projects relink "My Service" C:\work\my-service
+ltng projects forget "My Service"
 ```
 
 `status` keeps unreachable registered projects visible and can return a
@@ -275,14 +275,14 @@ non-zero exit code with `--check` when a project is unhealthy or unreachable.
 List commands and inspect command options:
 
 ```powershell
-light help
-light help deploy
+ltng help
+ltng help deploy
 ```
 
 List built-in and installed runtime plugins:
 
 ```powershell
-light plugins
+ltng plugins
 ```
 
 Third-party runtimes expose an entry point in the

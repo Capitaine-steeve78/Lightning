@@ -158,7 +158,7 @@ def deploy(
             if not adopt:
                 raise RuntimeError(
                     "Target directory is not empty and has no Lightning manifest. "
-                    "Run 'light deploy --adopt' to continue (a backup will be created first)."
+                    "Run 'ltng deploy --adopt' to continue (a backup will be created first)."
                 )
             _run_checked(transport,
                 f"mkdir -p {shlex.quote(root + '/.lightning/backups')} && "
@@ -168,7 +168,7 @@ def deploy(
             )
         lock_result = transport.run(create_lock_command(root, lock))
         if lock_result.returncode != 0:
-            raise RuntimeError("Another operation is in progress; run 'light unlock' if it crashed.")
+            raise RuntimeError("Another operation is in progress; run 'ltng unlock' if it crashed.")
         lock_acquired = True
         _upload_checked(
             transport,

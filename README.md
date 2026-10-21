@@ -61,6 +61,20 @@ Install UV from the official documentation:
 
 ## Installation
 
+### One-command installation from GitHub
+
+If the repository is not cloned yet, run this command in PowerShell:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass; irm https://raw.githubusercontent.com/Capitaine-steeve78/Lightning/main/install-lightning.ps1 | iex
+```
+
+The script downloads the package directly from the public GitHub repository
+through UV, installs `ltng` and `lightning` globally, and updates the UV tools
+directory in `PATH`. This command executes the installer currently published
+on the `main` branch; inspect the script first if you need to review it before
+execution.
+
 ### Install from this checkout
 
 From the repository root:

@@ -1,6 +1,6 @@
 <p align="center">
   <img
-    src="pictures/logo/Lightning1K.png"
+    src="pictures/logo/Lightning0,5K.png"
     alt="Lightning"
     width="256"
   >

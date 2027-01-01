@@ -3,6 +3,8 @@ name = "lightning-deploy"
 version = "0.2.0"
 description = "Deploy projects from a development machine to a Linux receiver"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
 dependencies = ["cryptography>=43"]
 

@@ -24,7 +24,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from .. import protocol
 
 PAIRING_TTL = 15 * 60
-PAIRING_TRIES = 5
 
 _PRIVATE = [
     ipaddress.ip_network(net)
@@ -112,7 +111,7 @@ def new_pairing_code(state: Path) -> str:
     der = ensure_certificate(state)[2]
     secret = secrets.token_hex(16)
     with _locked(state):
-        _save(state / "pairing.json", {"hash": _digest(secret), "expires": time.time() + PAIRING_TTL, "tries": 0})
+        _save(state / "pairing.json", {"hash": _digest(secret), "expires": time.time() + PAIRING_TTL})
     return f"{secret}-{protocol.fingerprint(der)}"
 
 
@@ -132,12 +131,8 @@ def pair(state: Path, secret: str, public: str, user: str) -> bool:
         if not pending or time.time() > pending["expires"]:
             path.unlink(missing_ok=True)
             return False
+        # no try limit: the secret has 128 bits, and a limit would let anyone on the network cancel the code
         if not hmac.compare_digest(_digest(secret), pending["hash"]):
-            pending["tries"] += 1
-            if pending["tries"] >= PAIRING_TRIES:
-                path.unlink()
-            else:
-                _save(path, pending)
             return False
         path.unlink()
         keys = _load(state / "keys.json")

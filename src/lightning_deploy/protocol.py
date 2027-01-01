@@ -60,18 +60,18 @@ def decode_meta(text: str) -> dict:
     return value
 
 
-def _signed_bytes(method: str, path: str, time: str, nonce: str, meta: str, body_sha: str) -> bytes:
-    return "\n".join(("ltng1", method, path, time, nonce, meta, body_sha)).encode()
+def _signed_bytes(server: str, method: str, path: str, time: str, nonce: str, meta: str, body_sha: str) -> bytes:
+    return "\n".join(("ltng1", server, method, path, time, nonce, meta, body_sha)).encode()
 
 
-def sign(key: Ed25519PrivateKey, method: str, path: str, time: str, nonce: str, meta: str, body_sha: str) -> str:
-    return base64.b64encode(key.sign(_signed_bytes(method, path, time, nonce, meta, body_sha))).decode()
+def sign(key: Ed25519PrivateKey, server: str, method: str, path: str, time: str, nonce: str, meta: str, body_sha: str) -> str:
+    return base64.b64encode(key.sign(_signed_bytes(server, method, path, time, nonce, meta, body_sha))).decode()
 
 
-def verify(public: str, signature: str, method: str, path: str, time: str, nonce: str, meta: str, body_sha: str) -> bool:
+def verify(public: str, signature: str, server: str, method: str, path: str, time: str, nonce: str, meta: str, body_sha: str) -> bool:
     try:
         key = Ed25519PublicKey.from_public_bytes(base64.b64decode(public, validate=True))
-        key.verify(base64.b64decode(signature, validate=True), _signed_bytes(method, path, time, nonce, meta, body_sha))
+        key.verify(base64.b64decode(signature, validate=True), _signed_bytes(server, method, path, time, nonce, meta, body_sha))
     except (InvalidSignature, ValueError):
         return False
     return True

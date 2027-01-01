@@ -3,10 +3,11 @@
 import argparse
 import functools
 import os
+import shutil
 import sys
 from pathlib import Path
 
-from ..protocol import DEFAULT_PORT
+from ..protocol import DEFAULT_PORT, LtngError
 from . import release
 
 UNIT = "ltng-receiver.service"
@@ -38,6 +39,11 @@ def pair(args: argparse.Namespace) -> int:
 
 
 def install(args: argparse.Namespace) -> int:
+    if not shutil.which("uv"):
+        raise LtngError("uv is not in PATH: the services could not be built")
+    # a root receiver running code another user can edit would give that user root
+    if os.geteuid() == 0 and os.stat(__file__).st_uid != 0:
+        raise LtngError("This installation belongs to another user: install ltng as root itself, then retry")
     state = state_dir()
     command = [sys.executable, "-m", "lightning_deploy.cli", "server", "run", "--port", str(args.port)]
     if args.allow_public:

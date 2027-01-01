@@ -71,7 +71,7 @@ def send(root: Path, tmp_path: Path, message="msg"):
 
 def test_config(tmp_path):
     conf = config.load_config(project(tmp_path) / "lightning.conf")
-    assert (conf.name, conf.port, conf.protect, conf.wait, conf.check) == ("my-app", 7420, ("data",), 10, "")
+    assert (conf.name, conf.port, conf.protect, conf.wait, conf.check) == ("my-app", 7420, ("data/",), 10, "")
 
 
 @pytest.mark.parametrize("old,new", [
@@ -264,7 +264,7 @@ def test_pair_then_signed_deploy(tmp_path, server):
     get = lambda name: h[name.lower()]
     assert get(protocol.H_KEY) == protocol.key_id(sent["public"])
     assert get(protocol.H_BODY_SHA) == hashlib.sha256(body).hexdigest()
-    assert protocol.verify(sent["public"], get(protocol.H_SIGNATURE), "POST", "/deploy", get(protocol.H_TIME),
+    assert protocol.verify(sent["public"], get(protocol.H_SIGNATURE), server.fingerprint, "POST", "/deploy", get(protocol.H_TIME),
                            get(protocol.H_NONCE), get(protocol.H_META), get(protocol.H_BODY_SHA))
     server.reply = (422, {"ok": False, "error": "rolled back"})
     with pytest.raises(LtngError, match="rolled back"):

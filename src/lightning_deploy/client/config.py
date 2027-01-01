@@ -51,7 +51,8 @@ def load_config(path: Path) -> Config:
         # ":" rejects Windows drive letters
         if posix is None or not posix.parts or posix.is_absolute() or ".." in posix.parts or ":" in entry:
             raise LtngError(f"{path.name}: protect entry {entry!r} must be a relative path inside the project")
-        protect.append(posix.as_posix())
+        # a trailing "/" tells the server to create the directory
+        protect.append(posix.as_posix() + ("/" if entry.endswith(("/", "\\")) else ""))
 
     return Config(name, version, get("project", "version_name", str, ""), get("server", "host", str), port,
                   get("service", "exec", str), tuple(protect), wait, get("health", "check", str, ""))

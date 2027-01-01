@@ -204,6 +204,7 @@ def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run
     except (LtngError, OSError) as exc:
         if old:
             switch(app, old.name)
+            run(systemctl() + ["reset-failed", unit], None)  # a crash loop hits the start limit
             code, output = run(systemctl() + ["restart", unit], None)
             outcome = f"rolled back to {old.name}" + (f", which failed to restart: {output.strip()}" if code else "")
         else:

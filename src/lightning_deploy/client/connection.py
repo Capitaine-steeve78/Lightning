@@ -122,5 +122,5 @@ def deploy(config: Config, meta: dict, archive: Path) -> dict:
             protocol.H_NONCE: nonce,
             protocol.H_META: encoded,
             protocol.H_BODY_SHA: body_sha,
-            protocol.H_SIGNATURE: protocol.sign(key, "POST", "/deploy", stamp, nonce, encoded, body_sha),
+            protocol.H_SIGNATURE: protocol.sign(key, fingerprint, "POST", "/deploy", stamp, nonce, encoded, body_sha),
         })

@@ -20,6 +20,9 @@ TLS = ssl._create_unverified_context()  # the real client pins the fingerprint i
 BODY = b"archive bytes" * 100
 
 
+SERVER = [""]  # fingerprint of the receiver under test
+
+
 class Install:
     def __init__(self):
         self.calls, self.error = [], None
@@ -43,6 +46,7 @@ def install():
 @pytest.fixture
 def server(tmp_path, install):
     srv = server_http.make_server(tmp_path, 0, install)
+    SERVER[0] = srv.fingerprint
     threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
     yield srv
     install.release.set()
@@ -84,7 +88,7 @@ def signed(key, body=BODY, *, at=None, nonce=None, sha=None, meta=None):
         p.H_NONCE: nonce,
         p.H_META: meta,
         p.H_BODY_SHA: sha,
-        p.H_SIGNATURE: p.sign(key, "POST", "/deploy", at, nonce, meta, sha),
+        p.H_SIGNATURE: p.sign(key, SERVER[0], "POST", "/deploy", at, nonce, meta, sha),
     }
 
 
@@ -107,11 +111,11 @@ def test_pairing_once(server, tmp_path):
     assert pair(server, secret, Ed25519PrivateKey.generate())[0] == 403
 
 
-def test_wrong_code_limit(server, tmp_path):
+def test_wrong_codes_do_not_cancel_pairing(server, tmp_path):
     secret = server_http.new_pairing_code(tmp_path).split("-")[0]
     for _ in range(5):
         assert pair(server, "wrong", Ed25519PrivateKey.generate())[0] == 403
-    assert pair(server, secret, Ed25519PrivateKey.generate())[0] == 403
+    assert pair(server, secret, Ed25519PrivateKey.generate())[0] == 200
 
 
 def test_expired_code(server, tmp_path, monkeypatch):
@@ -155,6 +159,12 @@ def test_install_errors(server, key, install, error, status, message):
 
 def test_unknown_key(server, key, install):
     assert post(server, "/deploy", BODY, signed(Ed25519PrivateKey.generate()))[0] == 401
+    assert not install.calls
+
+
+def test_request_signed_for_another_server_refused(server, key, install):
+    SERVER[0] = "0" * 32
+    assert post(server, "/deploy", BODY, signed(key))[0] == 401
     assert not install.calls
 
 

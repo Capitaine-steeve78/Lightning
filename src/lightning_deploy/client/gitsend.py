@@ -13,9 +13,13 @@ SECRETS = (".env", ".env.*", "*.pem", "id_rsa*", "id_ed25519*", ".git")
 NEVER_SENT = (*SECRETS, ".venv", "__pycache__")  # the server builds its own environment
 
 
-def _git(project: Path, *args: str, ok: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess:
+def _git(project: Path, *args: str, ok: tuple[int, ...] = (0,), paths: list[str] | None = None) -> subprocess.CompletedProcess:
+    stdin = None
+    if paths is not None:  # exact names on stdin: no glob escaping, no command line length limit
+        args = ("--literal-pathspecs", *args, "--pathspec-from-file=-", "--pathspec-file-nul")
+        stdin = "\0".join(paths).encode("utf-8", "surrogateescape")
     try:
-        result = subprocess.run(["git", *args], cwd=project, capture_output=True)
+        result = subprocess.run(["git", *args], cwd=project, capture_output=True, input=stdin)
     except FileNotFoundError:
         raise LtngError("git was not found: install Git and make sure it is on your PATH") from None
     if result.returncode not in ok:
@@ -24,7 +28,8 @@ def _git(project: Path, *args: str, ok: tuple[int, ...] = (0,)) -> subprocess.Co
             raise LtngError("git does not know who you are. Run:\n"
                             '  git config --global user.name "Your Name"\n'
                             '  git config --global user.email "you@example.com"')
-        raise LtngError(f"git {args[0]} failed: {error}")
+        command = next(a for a in args if not a.startswith("-"))
+        raise LtngError(f"git {command} failed: {error}")
     return result
 
 
@@ -32,22 +37,13 @@ def _excluded(path: str, protect: tuple[str, ...]) -> bool:
     # case-insensitive: on Windows ".ENV" is ".env"
     folded = path.casefold()
     return (any(fnmatchcase(part, pattern) for part in folded.split("/") for pattern in NEVER_SENT)
-            or any(folded == p or folded.startswith(p + "/") for p in (e.casefold() for e in protect)))
+            or any(folded == p or folded.startswith(p + "/") for p in (e.rstrip("/").casefold() for e in protect)))
 
 
-def _pathspec(protect: tuple[str, ...]) -> list[str]:
-    """The project directory minus what is never sent, so git never commits it either."""
-    spec = ["."]
-    for pattern in NEVER_SENT:
-        spec += [f":(exclude,icase,glob)**/{pattern}", f":(exclude,icase,glob)**/{pattern}/**"]
-    for entry in protect:
-        # Always a wildcard pattern: git add fails on a literal exclude that .gitignore also covers.
-        escaped = ["\\" + c if c in "*?[]\\^!" else c for c in entry]
-        # lowercase: git does not case-fold an escaped character of the pattern
-        escaped[0] = "\\" + (entry[0].lower() if entry[0].isascii() else entry[0])
-        spec.append(":(exclude,icase,glob)" + "".join(escaped))
-        spec.append(":(exclude,icase,glob)" + "".join(escaped) + "/**")
-    return spec
+def _sendable(project: Path, protect: tuple[str, ...], *args: str) -> list[str]:
+    """The names git lists below the project directory, minus what is never sent."""
+    names = _git(project, *args, "-z").stdout.decode("utf-8", "surrogateescape").split("\0")
+    return sorted({name for name in names if name and not _excluded(name, protect)})
 
 
 def _compile_check(project: Path, protect: tuple[str, ...]) -> None:
@@ -66,11 +62,13 @@ def commit(project: Path, config: Config, message: str) -> str:
     """Commit the project directory only and return the commit id."""
     if _git(project, "rev-parse", "--is-inside-work-tree", ok=(0, 128)).stdout.strip() != b"true":
         raise LtngError(f"{project} is not in a git repository: run `git init` there first")
-    spec = _pathspec(config.protect)
-    _git(project, "add", "-A", "--", *spec)
+    changed = _sendable(project, config.protect, "ls-files", "-o", "-m", "-d", "--exclude-standard")
+    if changed:
+        _git(project, "add", "-A", paths=changed)
     _compile_check(project, config.protect)
-    if _git(project, "diff", "--cached", "--quiet", "--", *spec, ok=(0, 1)).returncode:
-        _git(project, "commit", "-q", "-m", message, "--", *spec)
+    staged = _sendable(project, config.protect, "diff", "--cached", "--name-only", "--no-renames", "--relative")
+    if staged:
+        _git(project, "commit", "-q", "-m", message, paths=staged)
     head = _git(project, "rev-parse", "-q", "--verify", "HEAD", ok=(0, 1)).stdout.decode().strip()
     if not head:
         raise LtngError("Nothing to deploy: git sees no file in this directory")

@@ -21,7 +21,7 @@ over TLS, with a health check and automatic rollback.
 
 ## Install
 
-The repository is private, so install from a clone, on both the PC and the server:
+On both the PC and the server:
 
 ```sh
 git clone https://github.com/Capitaine-steeve78/Lightning.git
@@ -34,7 +34,8 @@ uv tool update-shell   # if `ltng` is not found, then open a new shell
 
 ## Set up the server
 
-Run as the user that will run the services (root or not):
+Run as the user that will run the services (root or not). For root, clone and
+install while logged in as root: a root receiver refuses code owned by another user.
 
 ```sh
 ltng server install
@@ -108,5 +109,12 @@ entries are never sent.
 uv sync
 uv run pytest -q
 ```
+
+A flaw in a receiver running as root would give away the whole server; prefer a
+normal user when you can.
+
+## License
+
+[Apache 2.0](LICENSE). See [NOTICE](NOTICE).
 
 Not yet: `--dev`, rights management, third-party program, Go, version-change prompt, manual rollback.

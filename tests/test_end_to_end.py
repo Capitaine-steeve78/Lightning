@@ -35,7 +35,7 @@ def test_pair_deploy_rollback(tmp_path, monkeypatch):
     def config(version, check=""):
         (project / "lightning.conf").write_text(
             f'[project]\nname="demo"\nversion="{version}"\n[server]\nhost="127.0.0.1"\nport={port}\n'
-            f'[service]\nexec="python3 main.py"\n[health]\nwait=0\ncheck="{check}"\n')
+            f'[service]\nexec="python3 main.py"\nprotect=["data/"]\n[health]\nwait=0\ncheck="{check}"\n')
 
     def deploy():
         return cli.main(["deploy", "-C", str(project), "--confirm", "-m", "msg"])
@@ -49,6 +49,7 @@ def test_pair_deploy_rollback(tmp_path, monkeypatch):
         assert deploy() == 0
         assert (current / "main.py").read_text() == "print('v1')\n"
         assert not (current / ".env").exists()
+        assert (current / "data").is_dir()  # a protected folder exists from the first install
 
         config("1.1.0", check="false")
         (project / "main.py").write_text("print('v2')\n")

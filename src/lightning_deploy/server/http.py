@@ -186,7 +186,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _Refused(401, "Unknown key: pair this computer with the server first")
         if abs(time.time() - int(sent)) > protocol.CLOCK_SKEW:
             raise _Refused(401, "Request expired: check the clock of this computer and of the server")
-        if not protocol.verify(public, signature, "POST", self.path, sent, nonce, meta_text, body_sha):
+        if not protocol.verify(public, signature, self.server.fingerprint, "POST", self.path, sent, nonce, meta_text, body_sha):
             raise _Refused(401, "Invalid signature")
         self.authenticated = True
         if not auth.use_nonce(self.server.state, key_id, nonce, int(sent)):
@@ -232,7 +232,8 @@ class _Server(http.server.ThreadingHTTPServer):
     request_queue_size = 32
 
     def __init__(self, state: Path, port: int, install: Install, allow_public: bool):
-        cert, key, _ = auth.ensure_certificate(state)
+        cert, key, der = auth.ensure_certificate(state)
+        self.fingerprint = protocol.fingerprint(der)
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.minimum_version = ssl.TLSVersion.TLSv1_2
         self.context.load_cert_chain(cert, key)

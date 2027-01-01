@@ -1,0 +1,165 @@
+"""Receiver identity, pairing, paired keys and replay protection.
+
+All state is in files, changed under one file lock: `server pair` runs in another process than the receiver.
+"""
+
+import base64
+import contextlib
+import datetime
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import secrets
+import tempfile
+import time
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from .. import protocol
+
+PAIRING_TTL = 15 * 60
+PAIRING_TRIES = 5
+
+_PRIVATE = [
+    ipaddress.ip_network(net)
+    for net in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+        "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10",
+    )
+]  # fmt: skip
+
+
+def is_private(address: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(address.split("%")[0])
+    except ValueError:
+        return False
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return any(ip in net for net in _PRIVATE)
+
+
+@contextlib.contextmanager
+def _locked(state: Path):
+    import fcntl  # Linux only, and the CLI imports this module on Windows too
+
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(state / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _write(path: Path, data: bytes) -> None:
+    """Atomic replace; mkstemp creates the file 0600."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    with os.fdopen(fd, "wb") as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(tmp, path)
+
+
+def _load(path: Path) -> dict:
+    try:
+        return json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return {}
+
+
+def _save(path: Path, value: dict) -> None:
+    _write(path, json.dumps(value).encode())
+
+
+def ensure_certificate(state: Path) -> tuple[Path, Path, bytes]:
+    """Return (certificate path, key path, certificate DER), creating them on first use."""
+    cert_path, key_path = state / "tls.crt", state / "tls.key"
+    with _locked(state):
+        if not (cert_path.exists() and key_path.exists()):
+            key = ec.generate_private_key(ec.SECP256R1())
+            name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "lightning")])
+            now = datetime.datetime.now(datetime.UTC)
+            cert = (
+                x509.CertificateBuilder()
+                .subject_name(name)
+                .issuer_name(name)
+                .public_key(key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=3650))  # clients pin it
+                .sign(key, hashes.SHA256())
+            )
+            pem = serialization.Encoding.PEM
+            _write(key_path, key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+            _write(cert_path, cert.public_bytes(pem))
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+    return cert_path, key_path, cert.public_bytes(serialization.Encoding.DER)
+
+
+def _digest(secret: str) -> str:
+    return hashlib.sha256(secret.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def new_pairing_code(state: Path) -> str:
+    """Replace any pending code. The printed code carries the certificate fingerprint."""
+    der = ensure_certificate(state)[2]
+    secret = secrets.token_hex(16)
+    with _locked(state):
+        _save(state / "pairing.json", {"hash": _digest(secret), "expires": time.time() + PAIRING_TTL, "tries": 0})
+    return f"{secret}-{protocol.fingerprint(der)}"
+
+
+def valid_public_key(public: str) -> bool:
+    try:
+        Ed25519PublicKey.from_public_bytes(base64.b64decode(public, validate=True))
+    except ValueError:
+        return False
+    return True
+
+
+def pair(state: Path, secret: str, public: str, user: str) -> bool:
+    """Register `public` if `secret` is the pending code. The code works once."""
+    with _locked(state):
+        path = state / "pairing.json"
+        pending = _load(path)
+        if not pending or time.time() > pending["expires"]:
+            path.unlink(missing_ok=True)
+            return False
+        if not hmac.compare_digest(_digest(secret), pending["hash"]):
+            pending["tries"] += 1
+            if pending["tries"] >= PAIRING_TRIES:
+                path.unlink()
+            else:
+                _save(path, pending)
+            return False
+        path.unlink()
+        keys = _load(state / "keys.json")
+        keys[protocol.key_id(public)] = {"public": public, "user": user}
+        _save(state / "keys.json", keys)
+    return True
+
+
+def public_key(state: Path, key_id: str) -> str | None:
+    with _locked(state):
+        return _load(state / "keys.json").get(key_id, {}).get("public")
+
+
+def use_nonce(state: Path, key_id: str, nonce: str, sent: int) -> bool:
+    """False if already used. Kept on disk so that a restart does not allow a replay."""
+    with _locked(state):
+        path = state / "nonces.json"
+        now = time.time()
+        seen = {name: until for name, until in _load(path).items() if until >= now}
+        name = f"{key_id}:{nonce}"
+        if name in seen:
+            return False
+        seen[name] = sent + protocol.CLOCK_SKEW + 1  # the clock check refuses it afterwards
+        _save(path, seen)
+    return True

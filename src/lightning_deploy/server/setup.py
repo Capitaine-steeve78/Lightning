@@ -1,0 +1,68 @@
+"""`ltng server install|run|pair`."""
+
+import argparse
+import functools
+import os
+import sys
+from pathlib import Path
+
+from ..protocol import DEFAULT_PORT
+from . import release
+
+UNIT = "ltng-receiver.service"
+
+
+def state_dir() -> Path:
+    if os.environ.get("LTNG_STATE"):
+        return Path(os.environ["LTNG_STATE"]).resolve()
+    return Path("/var/lib/ltng") if os.geteuid() == 0 else Path.home() / ".local/share/ltng"
+
+
+def pairing_code(state: Path) -> str:
+    from .http import new_pairing_code
+
+    return new_pairing_code(state)
+
+
+def run_server(args: argparse.Namespace) -> int:
+    from .http import serve
+
+    state = state_dir()
+    serve(state, args.port, functools.partial(release.install, state), args.allow_public)
+    return 0
+
+
+def pair(args: argparse.Namespace) -> int:
+    print(f"Pairing code (valid 15 minutes, one use): {pairing_code(state_dir())}")
+    return 0
+
+
+def install(args: argparse.Namespace) -> int:
+    state = state_dir()
+    command = [sys.executable, "-m", "lightning_deploy.cli", "server", "run", "--port", str(args.port)]
+    if args.allow_public:
+        command.append("--allow-public")
+    environment = [f"LTNG_STATE={state}", f"PATH={os.environ.get('PATH', os.defpath)}"]
+    service = "".join(f"Environment={release.quoted(value)}\n" for value in environment)
+    service += "ExecStart=" + " ".join(release.quoted(part, command=True) for part in command) + "\n"
+    # before the service starts, so that only one process creates the certificate
+    code = pairing_code(state)
+    release.write_unit(UNIT, service, release.subprocess_run)
+    release.command(release.subprocess_run, release.systemctl() + ["restart", UNIT])
+    print(f"Receiver started on port {args.port}.")
+    if os.geteuid() != 0:
+        print("To keep it running after logout, an administrator must run once: loginctl enable-linger <user>")
+    print(f"Pairing code (valid 15 minutes, one use): {code}")
+    return 0
+
+
+def add_parsers(subparsers) -> None:
+    server = subparsers.add_parser("server", help="manage the receiver on this machine")
+    actions = server.add_subparsers(required=True, metavar="action")
+    for name, func, text in (("install", install, "install and start the receiver service"),
+                             ("run", run_server, "run the receiver in the foreground"),
+                             ("pair", pair, "print a new pairing code")):
+        parser = actions.add_parser(name, help=text)
+        parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+        parser.add_argument("--allow-public", action="store_true", help="accept clients from public addresses")
+        parser.set_defaults(func=func)

@@ -1,0 +1,102 @@
+"""Check the project, commit it locally and build the archive from that commit."""
+
+import io
+import subprocess
+import tarfile
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+from ..protocol import MAX_ARCHIVE, LtngError
+from .config import Config
+
+SECRETS = (".env", ".env.*", "*.pem", "id_rsa*", "id_ed25519*", ".git")
+NEVER_SENT = (*SECRETS, ".venv", "__pycache__")  # the server builds its own environment
+
+
+def _git(project: Path, *args: str, ok: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess:
+    try:
+        result = subprocess.run(["git", *args], cwd=project, capture_output=True)
+    except FileNotFoundError:
+        raise LtngError("git was not found: install Git and make sure it is on your PATH") from None
+    if result.returncode not in ok:
+        error = (result.stderr or result.stdout).decode("utf-8", "replace").strip()
+        if "user.email" in error or "empty ident" in error:
+            raise LtngError("git does not know who you are. Run:\n"
+                            '  git config --global user.name "Your Name"\n'
+                            '  git config --global user.email "you@example.com"')
+        raise LtngError(f"git {args[0]} failed: {error}")
+    return result
+
+
+def _excluded(path: str, protect: tuple[str, ...]) -> bool:
+    # case-insensitive: on Windows ".ENV" is ".env"
+    folded = path.casefold()
+    return (any(fnmatchcase(part, pattern) for part in folded.split("/") for pattern in NEVER_SENT)
+            or any(folded == p or folded.startswith(p + "/") for p in (e.casefold() for e in protect)))
+
+
+def _pathspec(protect: tuple[str, ...]) -> list[str]:
+    """The project directory minus what is never sent, so git never commits it either."""
+    spec = ["."]
+    for pattern in NEVER_SENT:
+        spec += [f":(exclude,icase,glob)**/{pattern}", f":(exclude,icase,glob)**/{pattern}/**"]
+    for entry in protect:
+        # Always a wildcard pattern: git add fails on a literal exclude that .gitignore also covers.
+        escaped = ["\\" + c if c in "*?[]\\^!" else c for c in entry]
+        # lowercase: git does not case-fold an escaped character of the pattern
+        escaped[0] = "\\" + (entry[0].lower() if entry[0].isascii() else entry[0])
+        spec.append(":(exclude,icase,glob)" + "".join(escaped))
+        spec.append(":(exclude,icase,glob)" + "".join(escaped) + "/**")
+    return spec
+
+
+def _compile_check(project: Path, protect: tuple[str, ...]) -> None:
+    listed = _git(project, "ls-files", "-z").stdout.decode("utf-8", "surrogateescape")
+    for name in filter(None, listed.split("\0")):
+        path = project / name
+        if name.endswith(".py") and not _excluded(name, protect) and not path.is_symlink() and path.is_file():
+            try:
+                compile(path.read_bytes(), name, "exec", dont_inherit=True)
+            except (SyntaxError, ValueError) as exc:
+                raise LtngError(f"{name} does not compile (line {getattr(exc, 'lineno', '?')}): "
+                                f"{getattr(exc, 'msg', exc)}") from None
+
+
+def commit(project: Path, config: Config, message: str) -> str:
+    """Commit the project directory only and return the commit id."""
+    if _git(project, "rev-parse", "--is-inside-work-tree", ok=(0, 128)).stdout.strip() != b"true":
+        raise LtngError(f"{project} is not in a git repository: run `git init` there first")
+    spec = _pathspec(config.protect)
+    _git(project, "add", "-A", "--", *spec)
+    _compile_check(project, config.protect)
+    if _git(project, "diff", "--cached", "--quiet", "--", *spec, ok=(0, 1)).returncode:
+        _git(project, "commit", "-q", "-m", message, "--", *spec)
+    head = _git(project, "rev-parse", "-q", "--verify", "HEAD", ok=(0, 1)).stdout.decode().strip()
+    if not head:
+        raise LtngError("Nothing to deploy: git sees no file in this directory")
+    return head
+
+
+def save_ref(project: Path, version: str, commit_id: str) -> None:
+    _git(project, "update-ref", f"refs/lightning/deploys/{version}", commit_id)
+
+
+def build_archive(project: Path, commit_id: str, protect: tuple[str, ...], destination: Path) -> None:
+    # run from the project directory, ls-tree lists that directory only, with paths relative to it
+    tree = _git(project, "ls-tree", "-r", "-z", commit_id).stdout.decode("utf-8", "surrogateescape")
+    count = 0
+    with tarfile.open(destination, "w:gz") as tar:
+        for entry in filter(None, tree.split("\0")):
+            info, _, name = entry.partition("\t")
+            mode, kind, blob = info.split()
+            if kind != "blob" or mode == "120000" or _excluded(name, protect):
+                continue
+            data = _git(project, "cat-file", "blob", blob).stdout
+            member = tarfile.TarInfo(name)
+            member.size, member.mode = len(data), 0o755 if mode == "100755" else 0o644
+            tar.addfile(member, io.BytesIO(data))
+            count += 1
+    if not count:
+        raise LtngError("Nothing to deploy: git sees no file in this directory")
+    if destination.stat().st_size > MAX_ARCHIVE:
+        raise LtngError(f"The archive is larger than {MAX_ARCHIVE // 1024 // 1024} MB")

@@ -1,1 +1,0 @@
-"""Core Lightning domain logic."""

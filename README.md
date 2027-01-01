@@ -82,7 +82,7 @@ port = 7420
 
 [service]
 exec = "uv run --no-sync main.py"
-protect = []               # e.g. ["data/"]: kept on the server across versions
+protect = []               # e.g. ["data/"] (folders end with "/"): kept across versions
 
 [health]
 wait = 10                  # seconds the service must stay up

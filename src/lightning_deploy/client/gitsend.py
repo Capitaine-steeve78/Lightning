@@ -1,6 +1,7 @@
 """Check the project, commit it locally and build the archive from that commit."""
 
 import io
+import os
 import subprocess
 import tarfile
 from fnmatch import fnmatchcase
@@ -58,7 +59,7 @@ def _compile_check(project: Path, protect: tuple[str, ...]) -> None:
                                 f"{getattr(exc, 'msg', exc)}") from None
 
 
-def commit(project: Path, config: Config, message: str) -> str:
+def commit(project: Path, config: Config, message: str, before_commit=None) -> str:
     """Commit the project directory only and return the commit id."""
     if _git(project, "rev-parse", "--is-inside-work-tree", ok=(0, 128)).stdout.strip() != b"true":
         raise LtngError(f"{project} is not in a git repository: run `git init` there first")
@@ -66,6 +67,8 @@ def commit(project: Path, config: Config, message: str) -> str:
     if changed:
         _git(project, "add", "-A", paths=changed)
     _compile_check(project, config.protect)
+    if before_commit:
+        before_commit()  # a failed build or test commits nothing
     staged = _sendable(project, config.protect, "diff", "--cached", "--name-only", "--no-renames", "--relative")
     if staged:
         _git(project, "commit", "-q", "-m", message, paths=staged)
@@ -75,11 +78,40 @@ def commit(project: Path, config: Config, message: str) -> str:
     return head
 
 
+def run_checks(project: Path, commands: tuple[str, ...]) -> None:
+    for command in commands:  # the user's own lines from lightning.conf, hence the shell
+        print(f"Check: {command}")
+        if subprocess.run(command, cwd=project, shell=True).returncode:
+            raise LtngError(f"Check failed: {command}")
+
+
+def build_go(project: Path, name: str, arch: str, folder: Path) -> tuple[str, Path] | None:
+    """Cross-compile for the Linux server if this is a Go module."""
+    if not (project / "go.mod").is_file():
+        return None
+    if (project / name).exists():
+        raise LtngError(f"{name!r} already exists in the project: the Go program is sent under that name")
+    output = folder / name
+    env = os.environ | {"GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"}
+    try:
+        code = subprocess.run(["go", "build", "-o", str(output), "."], cwd=project, env=env).returncode
+    except FileNotFoundError:
+        raise LtngError("go was not found: install Go and make sure it is on your PATH") from None
+    if code or not output.is_file():
+        raise LtngError("go build failed (the main package must be next to go.mod)")
+    return name, output
+
+
+def push(project: Path) -> None:
+    _git(project, "push")
+
+
 def save_ref(project: Path, version: str, commit_id: str) -> None:
     _git(project, "update-ref", f"refs/lightning/deploys/{version}", commit_id)
 
 
-def build_archive(project: Path, commit_id: str, protect: tuple[str, ...], destination: Path) -> None:
+def build_archive(project: Path, commit_id: str, protect: tuple[str, ...], destination: Path,
+                  program: tuple[str, Path] | None = None) -> None:
     # run from the project directory, ls-tree lists that directory only, with paths relative to it
     tree = _git(project, "ls-tree", "-r", "-z", commit_id).stdout.decode("utf-8", "surrogateescape")
     count = 0
@@ -94,6 +126,11 @@ def build_archive(project: Path, commit_id: str, protect: tuple[str, ...], desti
             member.size, member.mode = len(data), 0o755 if mode == "100755" else 0o644
             tar.addfile(member, io.BytesIO(data))
             count += 1
+        if program:
+            data = program[1].read_bytes()
+            member = tarfile.TarInfo(program[0])
+            member.size, member.mode = len(data), 0o755
+            tar.addfile(member, io.BytesIO(data))
     if not count:
         raise LtngError("Nothing to deploy: git sees no file in this directory")
     if destination.stat().st_size > MAX_ARCHIVE:

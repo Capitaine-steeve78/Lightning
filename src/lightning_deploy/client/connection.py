@@ -102,25 +102,34 @@ def pair(host: str, port: int, code: str) -> None:
     (_home() / "servers.json").write_text(json.dumps(servers, indent=2), encoding="utf-8")
 
 
-def deploy(config: Config, meta: dict, archive: Path) -> dict:
+def _signed(config: Config, path: str, meta: dict, body, body_sha: str, size: int) -> dict:
     fingerprint = _servers().get(f"{config.host}:{config.port}")
     if not fingerprint:
         raise LtngError(f"Not paired with {config.host}:{config.port}: "
                         f"run `ltng pair {config.host} <code> --port {config.port}`")
     key = _key()
+    conn = _connect(config.host, config.port, fingerprint)
+    stamp, nonce, encoded = str(int(time.time())), secrets.token_hex(16), protocol.encode_meta(meta)
+    return _post(conn, path, body, {
+        "Content-Type": "application/gzip",
+        "Content-Length": str(size),
+        protocol.H_KEY: protocol.key_id(protocol.public_text(key)),
+        protocol.H_TIME: stamp,
+        protocol.H_NONCE: nonce,
+        protocol.H_META: encoded,
+        protocol.H_BODY_SHA: body_sha,
+        protocol.H_SIGNATURE: protocol.sign(key, fingerprint, "POST", path, stamp, nonce, encoded, body_sha),
+    })
+
+
+def deploy(config: Config, meta: dict, archive: Path) -> dict:
     with archive.open("rb") as body:
         body_sha = hashlib.file_digest(body, "sha256").hexdigest()
         size = body.tell()
         body.seek(0)
-        conn = _connect(config.host, config.port, fingerprint)
-        stamp, nonce, encoded = str(int(time.time())), secrets.token_hex(16), protocol.encode_meta(meta)
-        return _post(conn, "/deploy", body, {
-            "Content-Type": "application/gzip",
-            "Content-Length": str(size),
-            protocol.H_KEY: protocol.key_id(protocol.public_text(key)),
-            protocol.H_TIME: stamp,
-            protocol.H_NONCE: nonce,
-            protocol.H_META: encoded,
-            protocol.H_BODY_SHA: body_sha,
-            protocol.H_SIGNATURE: protocol.sign(key, fingerprint, "POST", "/deploy", stamp, nonce, encoded, body_sha),
-        })
+        return _signed(config, "/deploy", meta, body, body_sha, size)
+
+
+def admin(config: Config, action: str, **params) -> dict:
+    """A signed request without body: status, keys and third party."""
+    return _signed(config, "/admin", {"action": action} | params, b"", hashlib.sha256().hexdigest(), 0)

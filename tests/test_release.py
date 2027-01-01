@@ -50,7 +50,7 @@ def env(tmp_path):
                 info = tarfile.TarInfo(name)
                 info.type, info.linkname = tarfile.SYMTYPE, target
                 tar.addfile(info)
-        meta = {"project": "demo", "version": version, "version_name": "", "message": "m", "commit": "c",
+        meta = {"env": "prod", "project": "demo", "version": version, "version_name": "", "message": "m", "commit": "c",
                 "user": "u", "protect": [], "exec": "uv run --no-sync main.py", "wait": 0, "check": ""}
         return release.install(state, meta | extra, archive, fake)
 

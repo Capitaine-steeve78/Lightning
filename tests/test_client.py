@@ -309,9 +309,9 @@ def test_cli_init_pair_deploy(tmp_path, server, monkeypatch, capsys):
 
     answers = iter(["n"])
     assert cli.main(["deploy", "-C", str(root)]) == 1
-    assert len(server.requests) == 1
+    assert [r[0].split()[1] for r in server.requests] == [b"/pair", b"/admin"]  # asked its status, sent nothing
 
-    server.reply = (409, {"ok": False, "error": "not newer"})
+    server.reply = (409, {"ok": False, "error": "busy"})
     assert cli.main(["deploy", "-C", str(root), "--confirm", "-m", "first"]) == 1
     assert git(root, "for-each-ref", "refs/lightning") == ""
 
@@ -324,7 +324,7 @@ def test_cli_init_pair_deploy(tmp_path, server, monkeypatch, capsys):
     meta = protocol.decode_meta(h[protocol.H_META.lower()])
     assert meta["message"] == "notes é" and meta["commit"] == head and meta["protect"] == []
     assert set(meta) == {"project", "version", "version_name", "message", "commit", "user", "protect",
-                         "exec", "wait", "check"}
+                         "exec", "wait", "check", "env"}
     with tarfile.open(fileobj=io.BytesIO(body)) as tar:
         assert sorted(tar.getnames()) == ["lightning.conf", "main.py"]
     assert "done" in capsys.readouterr().out

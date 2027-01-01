@@ -1,0 +1,43 @@
+"""What happens to a received version: check it, ask the third party, install it."""
+
+import datetime
+import hashlib
+import shutil
+import socket
+from pathlib import Path
+
+from ..protocol import LtngError
+from . import hook, release
+
+KEEP_HANDLED = 3
+
+
+def receive(state: Path, meta: dict, archive: Path, run: release.Runner = release.subprocess_run) -> str:
+    release.reserve(state, meta)  # the third party is never alerted about a version that would be refused
+    project, version = meta["project"], meta["version"]
+    folder = state.resolve() / "handled" / project
+    kept = folder / f"{version}.tar.gz"
+    with archive.open("rb") as file:
+        sha = hashlib.file_digest(file, "sha256").hexdigest()
+    decision, reason = hook.ask(state, {
+        "project": project, "server": socket.gethostname(), "env": meta["env"], "version": version,
+        "version_name": meta["version_name"], "user": meta["user"], "commit": meta["commit"],
+        "notes": meta["message"], "date": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        # where the files will be if it answers "handled"
+        "archive": str(kept), "sha256": sha,
+    })
+    because = f" ({reason})" if reason else ""
+    if decision == "allow":
+        return release.install(state, meta, archive, run)
+    if decision == "refuse":
+        raise LtngError(f"Refused by the third-party program{because}: nothing was installed")
+    if decision is None:
+        raise LtngError("The third-party program did not answer: nothing was installed")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    shutil.copyfile(archive, kept)
+    for old in sorted(folder.glob("*.tar.gz"), key=lambda p: p.stat().st_mtime_ns)[:-KEEP_HANDLED]:
+        old.unlink()
+    if meta["env"] == "prod":
+        app = state.resolve() / "apps" / project
+        (app / "handled").write_text(version)
+    return f"The third-party program takes care of {project} {version}{because}: ltng installed nothing"

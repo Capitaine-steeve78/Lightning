@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -85,7 +86,16 @@ def check_meta(meta: dict) -> dict[PurePosixPath, bool]:
     for field in ("version", "version_name", "message", "commit", "user", "exec", "check"):
         if not isinstance(meta.get(field), str) or "\0" in meta[field]:
             raise LtngError(f"Invalid metadata: {field}")
-    version_key(meta["version"])
+    env = meta.get("env")
+    if env == "dev":
+        match = re.fullmatch(r"([^-]+)-dev\+[0-9a-f]{4,40}", meta["version"])
+        version_key(match[1] if match else meta["version"] + "?")
+    elif env == "prod":
+        version_key(meta["version"])
+    else:
+        raise LtngError("Invalid metadata: env")
+    if not re.fullmatch(r"[0-9a-f]{1,64}", meta["commit"]):
+        raise LtngError("Invalid metadata: commit")
     if not meta["exec"].strip() or "\n" in meta["exec"] or "\r" in meta["exec"]:
         raise LtngError("Invalid metadata: exec must be a single command line")
     wait = meta.get("wait")
@@ -160,26 +170,58 @@ def start(app: Path, unit: str, meta: dict, run: Runner) -> None:
         command(run, ["/bin/sh", "-c", meta["check"]], current.resolve())
 
 
-def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run) -> str:
-    protect = check_meta(meta)
-    project, version = meta["project"], meta["version"]
-    app = state.resolve() / "apps" / project
-    unit = f"ltng-{project}.service"
-    new = app / "releases" / version
+def _app(state: Path, project: str) -> Path:
+    return state.resolve() / "apps" / project
+
+
+def latest(state: Path, project: object) -> str | None:
+    """The newest prod version installed, or handed to the third party."""
+    if not isinstance(project, str) or not PROJECT_NAME.fullmatch(project):
+        raise LtngError(f"Invalid project name: {project!r}")
+    app = _app(state, project)
     healthy = healthy_releases(app)
     # a release interrupted during its health check is current but not healthy
     current = (app / "current").resolve()
+    found = [(current if current in healthy else healthy[0]).name] if healthy else []
+    if (app / "handled").is_file():
+        found.append((app / "handled").read_text())
+    return max(found, key=version_key, default=None)
+
+
+def reserve(state: Path, meta: dict) -> None:
+    """Check a deployment before anything happens, and tie its prod number to its commit."""
+    check_meta(meta)
+    if meta["env"] == "dev":
+        return
+    app, version = _app(state, meta["project"]), meta["version"]
+    newest = latest(state, meta["project"])
+    if newest and version_key(version) <= version_key(newest):
+        raise LtngError(f"Version {version} is not newer than {newest}")
+    # a number that was refused or failed stays tied to its commit: two codes must never share a version
+    record = app / "used.json"
+    used = json.loads(record.read_text()) if record.is_file() else {}
+    number = ".".join(map(str, version_key(version)))
+    if used.setdefault(number, meta["commit"]) != meta["commit"]:
+        raise LtngError(f"Version {version} was already used for another commit: use a new version number")
+    app.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps(used))
+
+
+def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run) -> str:
+    reserve(state, meta)
+    protect = check_meta(meta)
+    project, version, dev = meta["project"], meta["version"], meta["env"] == "dev"
+    app = _app(state, project)
+    unit = f"ltng-{project}.service"
+    healthy = healthy_releases(app)
+    current = (app / "current").resolve()
+    # dev releases are throwaway: a new directory each time, never marked healthy, never rolled back to
+    name = f"dev-{meta['commit'][:12]}-{time.time_ns()}" if dev else version
+    new = app / "releases" / name
     old = current if current in healthy else next(iter(healthy), None)
-    if old and version_key(version) <= version_key(old.name):
-        raise LtngError(f"Version {version} is not newer than {old.name}")
     if new in healthy:
         raise LtngError(f"Version {version} is already installed")
-    # a number that failed stays tied to its commit: two codes must never share a version
-    record = app / "failed.json"
-    failed = json.loads(record.read_text()) if record.is_file() else {}
-    number = ".".join(map(str, version_key(version)))
-    if failed.get(number, meta["commit"]) != meta["commit"]:
-        raise LtngError(f"Version {version} already failed with another commit: use a new version number")
+    before = current if current.is_dir() else old
 
     try:
         if new.exists():
@@ -188,7 +230,7 @@ def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run
         extract(archive, new)
         if (new / "uv.lock").is_file():
             command(run, ["uv", "sync", "--frozen"], new)
-        link_shared(app, new, old, protect)
+        link_shared(app, new, before, protect)
         (new / OWN_DIR).mkdir()
         # services get a minimal PATH, keep the receiver's so that uv is found
         (new / OWN_DIR / "start.sh").write_text(
@@ -198,10 +240,14 @@ def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run
         raise LtngError(f"Could not prepare version {version}: {exc}") from exc
 
     try:
-        switch(app, version)
+        switch(app, name)
         start(app, unit, meta, run)
-        (new / OWN_DIR / "healthy").touch()
+        if not dev:
+            (new / OWN_DIR / "healthy").touch()
     except (LtngError, OSError) as exc:
+        if dev:
+            raise LtngError(f"Dev version {version} is installed but failed ({exc}): "
+                            "dev has no rollback, fix it and deploy again") from exc
         if old:
             switch(app, old.name)
             run(systemctl() + ["reset-failed", unit], None)  # a crash loop hits the start limit
@@ -213,10 +259,9 @@ def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run
             (app / "current").unlink(missing_ok=True)
             outcome = "the service is stopped"
         shutil.rmtree(new, ignore_errors=True)
-        record.write_text(json.dumps(failed | {number: meta["commit"]}))
         raise RolledBack(f"Version {version} failed ({exc}): {outcome}") from exc
 
-    keep = healthy_releases(app)[:KEEP]
+    keep = [new, *healthy_releases(app)[:KEEP]] if dev else healthy_releases(app)[:KEEP]
     for path in (app / "releases").iterdir():
         if path not in keep:
             shutil.rmtree(path, ignore_errors=True)

@@ -25,6 +25,13 @@ from .. import protocol
 
 PAIRING_TTL = 15 * 60
 
+# A new level of rights is one more line here.
+ROLES = {
+    "dev": {"status", "deploy-dev"},
+    "prod": {"status", "deploy-dev", "deploy-prod"},
+    "admin": {"status", "deploy-dev", "deploy-prod", "manage"},
+}
+
 _PRIVATE = [
     ipaddress.ip_network(net)
     for net in (
@@ -106,12 +113,14 @@ def _digest(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def new_pairing_code(state: Path) -> str:
+def new_pairing_code(state: Path, role: str = "admin") -> str:
     """Replace any pending code. The printed code carries the certificate fingerprint."""
+    if role not in ROLES:
+        raise protocol.LtngError(f"Unknown role {role!r}: choose {', '.join(ROLES)}")
     der = ensure_certificate(state)[2]
     secret = secrets.token_hex(16)
     with _locked(state):
-        _save(state / "pairing.json", {"hash": _digest(secret), "expires": time.time() + PAIRING_TTL})
+        _save(state / "pairing.json", {"hash": _digest(secret), "expires": time.time() + PAIRING_TTL, "role": role})
     return f"{secret}-{protocol.fingerprint(der)}"
 
 
@@ -136,14 +145,31 @@ def pair(state: Path, secret: str, public: str, user: str) -> bool:
             return False
         path.unlink()
         keys = _load(state / "keys.json")
-        keys[protocol.key_id(public)] = {"public": public, "user": user}
+        keys[protocol.key_id(public)] = {"public": public, "user": user, "role": pending.get("role", "admin")}
         _save(state / "keys.json", keys)
     return True
 
 
-def public_key(state: Path, key_id: str) -> str | None:
+def list_keys(state: Path) -> dict[str, dict]:
     with _locked(state):
-        return _load(state / "keys.json").get(key_id, {}).get("public")
+        keys = _load(state / "keys.json")
+    # keys paired before roles existed came from the server console: they are admins
+    return {key_id: {"role": "admin"} | key for key_id, key in keys.items()}
+
+
+def find_key(state: Path, key_id: str) -> dict | None:
+    return list_keys(state).get(key_id)
+
+
+def remove_key(state: Path, key_id: str) -> None:
+    with _locked(state):
+        keys = _load(state / "keys.json")
+        if key_id not in keys:
+            raise protocol.LtngError(f"No key {key_id!r}")
+        removed = keys.pop(key_id)
+        if removed.get("role", "admin") == "admin" and not any(k.get("role", "admin") == "admin" for k in keys.values()):
+            raise protocol.LtngError("This is the last admin key: pair another admin first")
+        _save(state / "keys.json", keys)
 
 
 def use_nonce(state: Path, key_id: str, nonce: str, sent: int) -> bool:

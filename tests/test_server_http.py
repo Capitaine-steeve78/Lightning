@@ -81,7 +81,7 @@ def signed(key, body=BODY, *, at=None, nonce=None, sha=None, meta=None):
     at = str(int(at or time.time()))
     nonce = nonce or secrets.token_hex(16)
     sha = sha or hashlib.sha256(body).hexdigest()
-    meta = meta or p.encode_meta({"project": "demo"})
+    meta = meta or p.encode_meta({"project": "demo", "env": "prod"})
     return {
         p.H_KEY: p.key_id(p.public_text(key)),
         p.H_TIME: at,
@@ -138,7 +138,7 @@ def test_bad_public_key(server, tmp_path):
 
 def test_deploy(server, key, install, tmp_path):
     assert post(server, "/deploy", BODY, signed(key)) == (200, {"ok": True, "message": "deployed"})
-    assert install.calls == [({"project": "demo"}, BODY)]
+    assert install.calls == [({"project": "demo", "env": "prod", "user": "lu"}, BODY)]
     assert not list(tmp_path.glob("*.tar.gz"))
 
 

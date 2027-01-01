@@ -1,5 +1,6 @@
 """lightning.conf."""
 
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -18,6 +19,18 @@ class Config:
     protect: tuple[str, ...]
     wait: int
     check: str
+    checks: tuple[str, ...] = ()
+    arch: str = "amd64"
+
+
+def set_version(path: Path, version: str) -> None:
+    """Rewrite [project] version, keeping the rest of the file as the user wrote it."""
+    text = path.read_bytes().decode("utf-8")
+    pattern = r"""(?ms)(^[ \t]*\[project\][^\n]*\n(?:(?![ \t]*\[)[^\n]*\n)*?[ \t]*version[ \t]*=[ \t]*)(["'])[^"'\n]*\2"""
+    text, found = re.subn(pattern, lambda m: f"{m[1]}{m[2]}{version}{m[2]}", text, count=1)
+    if not found:
+        raise LtngError(f"Cannot find the version line: set version = \"{version}\" in {path.name} yourself")
+    path.write_bytes(text.encode("utf-8"))
 
 
 def load_config(path: Path) -> Config:
@@ -54,5 +67,13 @@ def load_config(path: Path) -> Config:
         # a trailing "/" tells the server to create the directory
         protect.append(posix.as_posix() + ("/" if entry.endswith(("/", "\\")) else ""))
 
+    checks = get("checks", "run", list, [])
+    if not all(isinstance(c, str) and c.strip() for c in checks):
+        raise LtngError(f"{path.name}: [checks] run must be a list of commands")
+    arch = get("build", "arch", str, "amd64")
+    if arch not in ("amd64", "arm64"):
+        raise LtngError(f"{path.name}: [build] arch must be amd64 or arm64")
+
     return Config(name, version, get("project", "version_name", str, ""), get("server", "host", str), port,
-                  get("service", "exec", str), tuple(protect), wait, get("health", "check", str, ""))
+                  get("service", "exec", str), tuple(protect), wait, get("health", "check", str, ""),
+                  tuple(checks), arch)

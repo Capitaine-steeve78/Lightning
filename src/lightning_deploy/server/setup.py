@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from ..protocol import DEFAULT_PORT, LtngError
-from . import release
+from . import receive, release
 
 UNIT = "ltng-receiver.service"
 
@@ -19,22 +19,22 @@ def state_dir() -> Path:
     return Path("/var/lib/ltng") if os.geteuid() == 0 else Path.home() / ".local/share/ltng"
 
 
-def pairing_code(state: Path) -> str:
+def pairing_code(state: Path, role: str = "admin") -> str:
     from .http import new_pairing_code
 
-    return new_pairing_code(state)
+    return new_pairing_code(state, role)
 
 
 def run_server(args: argparse.Namespace) -> int:
     from .http import serve
 
     state = state_dir()
-    serve(state, args.port, functools.partial(release.install, state), args.allow_public)
+    serve(state, args.port, functools.partial(receive.receive, state), args.allow_public)
     return 0
 
 
 def pair(args: argparse.Namespace) -> int:
-    print(f"Pairing code (valid 15 minutes, one use): {pairing_code(state_dir())}")
+    print(f"Pairing code (valid 15 minutes, one use): {pairing_code(state_dir(), args.role)}")
     return 0
 
 
@@ -71,4 +71,6 @@ def add_parsers(subparsers) -> None:
         parser = actions.add_parser(name, help=text)
         parser.add_argument("--port", type=int, default=DEFAULT_PORT)
         parser.add_argument("--allow-public", action="store_true", help="accept clients from public addresses")
+        if name == "pair":
+            parser.add_argument("--role", default="admin", help="dev, prod or admin (default)")
         parser.set_defaults(func=func)

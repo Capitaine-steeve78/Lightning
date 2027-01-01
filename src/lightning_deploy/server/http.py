@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import protocol
-from . import auth
+from . import auth, hook, release
 from .auth import new_pairing_code
 from .release import RolledBack
 
@@ -118,6 +118,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 status, payload = self._pair()
             elif self.path == "/deploy":
                 status, payload = self._deploy()
+            elif self.path == "/admin":
+                status, payload = self._admin()
             else:
                 raise _Refused(400, "Unknown request")
         except _Refused as exc:
@@ -172,31 +174,75 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _Refused(403, "Pairing refused: wrong, used or expired code. Create a new one on the server.")
         return 200, {"ok": True}
 
-    def _deploy(self) -> tuple[int, dict]:
-        length = self._length()
-        # Everything is checked from the headers, before the body is read.
+    def _authenticate(self) -> tuple[dict, str, str]:
+        """Check the signed headers; return the key, the metadata and the expected body hash."""
         key_id = self._header(protocol.H_KEY, r"[0-9a-f]{16}")
         sent = self._header(protocol.H_TIME, r"[0-9]{1,12}")
         nonce = self._header(protocol.H_NONCE, r"[A-Za-z0-9_-]{16,128}")
         body_sha = self._header(protocol.H_BODY_SHA, r"[0-9a-f]{64}")
         signature = self._header(protocol.H_SIGNATURE, r"[A-Za-z0-9+/=]{1,128}")
         meta_text = self._header(protocol.H_META, r"[A-Za-z0-9+/=]+")
-        public = auth.public_key(self.server.state, key_id)
-        if public is None:
+        key = auth.find_key(self.server.state, key_id)
+        if key is None:
             raise _Refused(401, "Unknown key: pair this computer with the server first")
         if abs(time.time() - int(sent)) > protocol.CLOCK_SKEW:
             raise _Refused(401, "Request expired: check the clock of this computer and of the server")
-        if not protocol.verify(public, signature, self.server.fingerprint, "POST", self.path, sent, nonce, meta_text, body_sha):
+        if not protocol.verify(key["public"], signature, self.server.fingerprint, "POST", self.path, sent, nonce, meta_text, body_sha):
             raise _Refused(401, "Invalid signature")
         self.authenticated = True
         if not auth.use_nonce(self.server.state, key_id, nonce, int(sent)):
             raise _Refused(401, "Request already received")
-        if length > MAX_ARCHIVE:
-            raise _Refused(413, "Archive too large")
         try:
             meta = protocol.decode_meta(meta_text)
         except (protocol.LtngError, RecursionError):
             raise _Refused(400, "Invalid metadata header") from None
+        return key, meta, body_sha
+
+    def _require(self, key: dict, right: str) -> None:
+        if right not in auth.ROLES.get(key["role"], ()):
+            raise _Refused(403, f"Your key has the {key['role']!r} role, which does not allow this")
+
+    def _admin(self) -> tuple[int, dict]:
+        length = self._length()
+        key, meta, body_sha = self._authenticate()
+        if length or body_sha != hashlib.sha256().hexdigest():
+            raise _Refused(400, "This request takes no body")
+        action = meta.get("action")
+        self._require(key, "status" if action == "status" else "manage")
+        state = self.server.state
+        try:
+            if action == "status":
+                return 200, {"ok": True, "current": release.latest(state, meta.get("project"))}
+            if action == "keys-list":
+                keys = [{"id": i, "user": k["user"], "role": k["role"]} for i, k in auth.list_keys(state).items()]
+                return 200, {"ok": True, "keys": keys}
+            if action == "keys-invite":
+                return 200, {"ok": True, "code": auth.new_pairing_code(state, str(meta.get("role")))}
+            if action == "keys-remove":
+                auth.remove_key(state, str(meta.get("id")))
+                return 200, {"ok": True}
+            if action == "hook-set":
+                return 200, {"ok": True, "secret": hook.set_url(state, meta.get("url"))}
+            if action == "hook-show":
+                return 200, {"ok": True, "url": hook.url(state)}
+            if action == "hook-remove":
+                hook.remove(state)
+                return 200, {"ok": True}
+        except protocol.LtngError as exc:
+            raise _Refused(400, str(exc)) from None
+        raise _Refused(400, "Unknown action")
+
+    def _deploy(self) -> tuple[int, dict]:
+        length = self._length()
+        # Everything is checked from the headers, before the body is read.
+        key, meta, body_sha = self._authenticate()
+        env = meta.get("env")
+        if env not in ("dev", "prod"):
+            raise _Refused(400, "Invalid metadata: env")
+        self._require(key, f"deploy-{env}")
+        meta["user"] = key["user"]  # who launched it, as paired, not as claimed
+        if length > MAX_ARCHIVE:
+            raise _Refused(413, "Archive too large")
         if not self.server.deploying.acquire(blocking=False):
             raise _Refused(409, "Another deployment is running, try again later")
         try:

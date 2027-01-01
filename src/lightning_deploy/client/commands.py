@@ -1,15 +1,16 @@
-"""`ltng init`, `ltng pair`, `ltng deploy`."""
+"""`ltng init`, `pair`, `deploy`, `keys`, `hook`."""
 
 import argparse
+import datetime
 import getpass
 import json
 import re
 import tempfile
 from pathlib import Path
 
-from ..protocol import DEFAULT_PORT, PROJECT_NAME, LtngError
+from ..protocol import DEFAULT_PORT, PROJECT_NAME, LtngError, version_key
 from . import connection, gitsend
-from .config import load_config
+from .config import Config, load_config, set_version
 
 TEMPLATE = """\
 [project]
@@ -28,6 +29,12 @@ protect = []
 [health]
 wait = 10
 check = ""
+
+[checks]
+run = []
+
+[build]
+arch = "amd64"
 """
 
 
@@ -42,8 +49,32 @@ def add_parsers(subparsers) -> None:
     deploy = subparsers.add_parser("deploy", help="commit and send the project")
     deploy.add_argument("-m", "--message", help="commit message, used as release notes")
     deploy.add_argument("--confirm", action="store_true", help="do not ask for confirmation")
+    deploy.add_argument("--dev", action="store_true", help="send to the dev environment")
+    deploy.add_argument("--push", action="store_true", help="also git push once the server has accepted")
     deploy.set_defaults(func=_deploy)
-    for parser in (init, deploy):
+
+    keys = subparsers.add_parser("keys", help="manage who may deploy (admin)").add_subparsers(
+        required=True, metavar="action")
+    listing = keys.add_parser("list", help="list paired keys")
+    listing.set_defaults(func=_keys_list)
+    invite = keys.add_parser("invite", help="print a pairing code for someone")
+    invite.add_argument("role", help="dev, prod or admin")
+    invite.set_defaults(func=_keys_invite)
+    remove = keys.add_parser("remove", help="remove a key")
+    remove.add_argument("id")
+    remove.set_defaults(func=_keys_remove)
+
+    hook = subparsers.add_parser("hook", help="manage the third-party program (admin)").add_subparsers(
+        required=True, metavar="action")
+    hook_set = hook.add_parser("set", help="authorize a program to be alerted at this URL")
+    hook_set.add_argument("url")
+    hook_set.set_defaults(func=_hook_set)
+    hook_show = hook.add_parser("show", help="show the authorized URL")
+    hook_show.set_defaults(func=_hook_show)
+    hook_remove = hook.add_parser("remove", help="stop alerting it")
+    hook_remove.set_defaults(func=_hook_remove)
+
+    for parser in (init, deploy, listing, invite, remove, hook_set, hook_show, hook_remove):
         parser.add_argument("-C", dest="directory", metavar="DIR", type=Path, default=Path("."),
                             help="project directory")
 
@@ -66,7 +97,8 @@ def _init(args: argparse.Namespace) -> int:
     host = _ask("Server address: ")
     if not host:
         raise LtngError("The server address is required")
-    command = _ask("Start command [uv run --no-sync main.py]: ") or "uv run --no-sync main.py"
+    usual = f"./{name}" if (args.directory / "go.mod").is_file() else "uv run --no-sync main.py"
+    command = _ask(f"Start command [{usual}]: ") or usual
     # a JSON string is a valid TOML basic string
     values = {key: json.dumps(value) for key, value in (("name", name), ("host", host), ("exec", command))}
     path.write_text(TEMPLATE.format(port=DEFAULT_PORT, **values), encoding="utf-8")
@@ -80,27 +112,106 @@ def _pair(args: argparse.Namespace) -> int:
     return 0
 
 
+def _config(args: argparse.Namespace) -> Config:
+    return load_config(args.directory.resolve() / "lightning.conf")
+
+
+def _keys_list(args: argparse.Namespace) -> int:
+    for key in connection.admin(_config(args), "keys-list")["keys"]:
+        print(f"{key['id']}  {key['role']:5}  {key['user']}")
+    return 0
+
+
+def _keys_invite(args: argparse.Namespace) -> int:
+    config = _config(args)
+    code = connection.admin(config, "keys-invite", role=args.role)["code"]
+    print(f"Valid 15 minutes, one use. They run:\n  ltng pair {config.host} {code} --port {config.port}")
+    return 0
+
+
+def _keys_remove(args: argparse.Namespace) -> int:
+    connection.admin(_config(args), "keys-remove", id=args.id)
+    print(f"Removed {args.id}")
+    return 0
+
+
+def _hook_set(args: argparse.Namespace) -> int:
+    secret = connection.admin(_config(args), "hook-set", url=args.url)["secret"]
+    print(f"Authorized {args.url}\nSecret it uses to check X-Ltng-Signature (shown once): {secret}")
+    return 0
+
+
+def _hook_show(args: argparse.Namespace) -> int:
+    print(connection.admin(_config(args), "hook-show")["url"] or "No third-party program")
+    return 0
+
+
+def _hook_remove(args: argparse.Namespace) -> int:
+    connection.admin(_config(args), "hook-remove")
+    print("Third-party program removed")
+    return 0
+
+
+def _choose_version(config: Config, current: str | None, path: Path, confirm: bool) -> Config:
+    """Prod: keep the number of lightning.conf if newer, else ask for another one."""
+    version = config.version
+    while current and version_key(version) <= version_key(current):
+        if confirm:
+            raise LtngError(f"Version {version} is not newer than {current}: change it in lightning.conf")
+        version = _ask(f"Version {version} is not newer than {current}. New version (empty cancels): ")
+        if not version:
+            raise LtngError("Deployment cancelled")
+        version_key(version)
+    if version != config.version:
+        set_version(path, version)
+        config = load_config(path)
+    return config
+
+
 def _deploy(args: argparse.Namespace) -> int:
     project = args.directory.resolve()
-    config = load_config(project / "lightning.conf")
-    if not args.confirm:
-        question = f"Deploy {config.name} {config.version} to {config.host}. Tested by hand? [y/N] "
-        if _ask(question).lower() not in ("y", "yes"):
-            raise LtngError("Deployment cancelled")
-    message = (args.message or "").strip() or _ask("Commit message: ")
-    if not message:
-        raise LtngError("A commit message is required")
-    commit_id = gitsend.commit(project, config, message)
+    path = project / "lightning.conf"
+    config = load_config(path)
+    current = connection.admin(config, "status", project=config.name).get("current")
+    env = "dev" if args.dev else "prod"
+    message = (args.message or "").strip()
+    if env == "prod":
+        config = _choose_version(config, current, path, args.confirm)
+        if not args.confirm:
+            question = f"Deploy {config.name} {config.version} to PROD on {config.host}. Tested by hand? [y/N] "
+            if _ask(question).lower() not in ("y", "yes"):
+                raise LtngError("Deployment cancelled")
+        message = message or _ask("Commit message: ")
+        if not message:
+            raise LtngError("A commit message is required")
+    else:
+        message = message or f"ltng dev {datetime.datetime.now():%Y-%m-%d %H:%M:%S}"
+
     with tempfile.TemporaryDirectory() as temp:
+        program = None
+
+        def check() -> None:
+            nonlocal program
+            program = gitsend.build_go(project, config.name, config.arch, Path(temp))
+            gitsend.run_checks(project, config.checks)
+
+        commit_id = gitsend.commit(project, config, message, check)
+        version = config.version if env == "prod" else f"{current or '0.0.0'}-dev+{commit_id[:7]}"
         archive = Path(temp) / "project.tar.gz"
-        gitsend.build_archive(project, commit_id, config.protect, archive)
-        print("Sending...")
+        gitsend.build_archive(project, commit_id, config.protect, archive, program)
+        print(f"Sending {config.name} {version}...")
         reply = connection.deploy(config, {
-            "project": config.name, "version": config.version, "version_name": config.version_name,
+            "env": env, "project": config.name, "version": version, "version_name": config.version_name,
             "message": message, "commit": commit_id, "user": getpass.getuser(),
             "protect": list(config.protect), "exec": config.exec, "wait": config.wait, "check": config.check,
         }, archive)
-    # saved only once accepted, so a refused deploy cannot overwrite the ref of a released version
-    gitsend.save_ref(project, config.version, commit_id)
     print(reply.get("message", "Deployed"))
+    # saved only once accepted, so a refused deploy cannot overwrite the ref of a released version
+    if env == "prod":
+        gitsend.save_ref(project, config.version, commit_id)
+    if args.push:
+        try:
+            gitsend.push(project)
+        except LtngError as exc:
+            print(f"Deployed, but not pushed: {exc}")
     return 0

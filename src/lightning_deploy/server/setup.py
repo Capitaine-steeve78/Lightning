@@ -14,6 +14,8 @@ UNIT = "ltng-receiver.service"
 
 
 def state_dir() -> Path:
+    if sys.platform == "win32":
+        raise LtngError("The receiver only runs on Linux")
     if os.environ.get("LTNG_STATE"):
         return Path(os.environ["LTNG_STATE"]).resolve()
     return Path("/var/lib/ltng") if os.geteuid() == 0 else Path.home() / ".local/share/ltng"

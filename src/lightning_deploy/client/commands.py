@@ -187,6 +187,9 @@ def _deploy(args: argparse.Namespace) -> int:
     else:
         message = message or f"ltng dev {datetime.datetime.now():%Y-%m-%d %H:%M:%S}"
 
+    if len(message) > 2000:  # it travels in a request header
+        raise LtngError("The commit message is limited to 2000 characters")
+
     with tempfile.TemporaryDirectory() as temp:
         program = None
 

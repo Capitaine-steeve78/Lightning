@@ -26,7 +26,7 @@ class Config:
 def set_version(path: Path, version: str) -> None:
     """Rewrite [project] version, keeping the rest of the file as the user wrote it."""
     text = path.read_bytes().decode("utf-8")
-    pattern = r"""(?ms)(^[ \t]*\[project\][^\n]*\n(?:(?![ \t]*\[)[^\n]*\n)*?[ \t]*version[ \t]*=[ \t]*)(["'])[^"'\n]*\2"""
+    pattern = r"""(?ms)(^\ufeff?[ \t]*\[project\][^\n]*\n(?:(?![ \t]*\[)[^\n]*\n)*?[ \t]*version[ \t]*=[ \t]*)(["'])[^"'\n]*\2"""
     text, found = re.subn(pattern, lambda m: f"{m[1]}{m[2]}{version}{m[2]}", text, count=1)
     if not found:
         raise LtngError(f"Cannot find the version line: set version = \"{version}\" in {path.name} yourself")
@@ -55,7 +55,7 @@ def load_config(path: Path) -> Config:
     version_key(version)
     port = get("server", "port", int, DEFAULT_PORT)
     wait = get("health", "wait", int, 10)
-    if not 0 < port < 65536 or wait < 0:
+    if not 0 < port < 65536 or not 0 <= wait <= 600:
         raise LtngError(f"{path.name}: port or wait is out of range")
 
     protect = []

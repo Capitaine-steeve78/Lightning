@@ -35,7 +35,8 @@ def receive(state: Path, meta: dict, archive: Path, run: release.Runner = releas
         raise LtngError("The third-party program did not answer: nothing was installed")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     shutil.copyfile(archive, kept)
-    for old in sorted(folder.glob("*.tar.gz"), key=lambda p: p.stat().st_mtime_ns)[:-KEEP_HANDLED]:
+    same_env = [p for p in folder.glob("*.tar.gz") if ("-dev+" in p.name) == (meta["env"] == "dev")]
+    for old in sorted(same_env, key=lambda p: p.stat().st_mtime_ns)[:-KEEP_HANDLED]:
         old.unlink()
     if meta["env"] == "prod":
         app = state.resolve() / "apps" / project

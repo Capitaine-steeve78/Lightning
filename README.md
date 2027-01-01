@@ -9,19 +9,17 @@
 # Lightning
 
 > [!caution]
-> Lightning is under development. Do not use it in production.
+> Lightning is under development and has never been tried against a real
+> systemd server. Do not use it in production.
 
-Deploy a Python project from your PC to a Linux receiver running `systemd`,
-over TLS, with a health check and automatic rollback.
-
-## Requirements
-
-- PC: [UV](https://docs.astral.sh/uv/getting-started/installation/) and Git.
-- Server: Linux with `systemd`, UV and Git.
+Lightning (`ltng`) deploys a Python or Go project from your PC (Windows or
+Linux) to your own Linux server running `systemd`, over TLS, with a health
+check and automatic rollback. It is meant for a LAN or a VPN.
 
 ## Install
 
-On both the PC and the server:
+Needs [UV](https://docs.astral.sh/uv/getting-started/installation/) and Git, on
+both the PC and the server. On both:
 
 ```sh
 git clone https://github.com/Capitaine-steeve78/Lightning.git
@@ -32,76 +30,41 @@ uv tool update-shell   # if `ltng` is not found, then open a new shell
 
 `ltng` and `lightning` are the same command.
 
-## Set up the server
+## 5-minute quick start
 
-Run as the user that will run the services (root or not). For root, clone and
-install while logged in as root: a root receiver refuses code owned by another user.
+1. On the server, as the user that will run the services:
 
-```sh
-ltng server install
-```
+   ```sh
+   ltng server install
+   ```
 
-This starts the receiver on port 7420 and prints a pairing code.
-As root, it uses system units. Otherwise it uses `systemctl --user` units, and
-an administrator must run this once so they survive logout:
+   It prints a pairing code. If that user is not root, an administrator also
+   runs `sudo loginctl enable-linger <user>` once.
 
-```sh
-sudo loginctl enable-linger <user>
-```
+2. On the PC, within 15 minutes:
 
-The receiver only accepts private network addresses unless you pass
-`--allow-public`. `ltng server pair` prints a new code.
+   ```sh
+   ltng pair <server-address> <code>
+   ```
 
-## Pair
+3. In your project directory:
 
-On the PC, within 15 minutes (the code works once):
+   ```sh
+   git init      # if it is not a Git repository yet
+   ltng init     # asks three questions and writes lightning.conf
+   ltng deploy   # asks for confirmation and a commit message
+   ```
 
-```sh
-ltng pair <host> <code>
-```
+If the service does not stay up, the previous version is restored.
 
-## Create a project
+## Documentation
 
-In the project directory, which must be a Git repository (`git init`):
-
-```sh
-ltng init
-```
-
-This writes `lightning.conf`:
-
-```toml
-[project]
-name = "my-app"
-version = "0.1.0"
-version_name = ""          # optional release title
-
-[server]
-host = "192.168.1.10"      # same address as in `ltng pair`
-port = 7420
-
-[service]
-exec = "uv run --no-sync main.py"
-protect = []               # e.g. ["data/"] (folders end with "/"): kept across versions
-
-[health]
-wait = 10                  # seconds the service must stay up
-check = ""                 # optional shell command, must exit 0
-```
-
-## Deploy
-
-```sh
-ltng deploy
-```
-
-It asks for confirmation (`--confirm` skips it) and a commit message (`-m`),
-commits the project directory, sends it and installs it. Each deployment needs
-a newer `version` (a failed number can only be retried with the same commit). If the service does not stay up or the check fails, the
-previous version is restored.
-
-`.env`, `.env.*`, `*.pem`, `id_rsa*`, `id_ed25519*`, `.git/` and `protect`
-entries are never sent.
+- [Installation](docs/installation.md)
+- [Usage](docs/usage.md)
+- [Configuration](docs/configuration.md): every `lightning.conf` key
+- [Security](docs/security.md): read this before using it
+- [Third-party program](docs/third-party.md)
+- [Troubleshooting](docs/troubleshooting.md)
 
 ## Development
 
@@ -110,11 +73,8 @@ uv sync
 uv run pytest -q
 ```
 
-A flaw in a receiver running as root would give away the whole server; prefer a
-normal user when you can.
-
 ## License
 
-[Apache 2.0](LICENSE). See [NOTICE](NOTICE).
+[Apache 2.0](LICENSE). See [NOTICE](NOTICE). Copyright The Lightning authors.
 
-Not yet: `--dev`, rights management, third-party program, Go, version-change prompt, manual rollback.
+Not yet: manual rollback.

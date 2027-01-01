@@ -166,7 +166,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             secret, public, user = body["secret"], body["public"], body["user"]
         except (ValueError, TypeError, KeyError, RecursionError):
             raise _Refused(400, "Invalid pairing request") from None
-        if not all(isinstance(v, str) for v in (secret, public, user)) or len(user) > 100:
+        if not all(isinstance(v, str) for v in (secret, public, user)) or len(user) > 100 or not user.isprintable():
             raise _Refused(400, "Invalid pairing request")
         if not auth.valid_public_key(public):
             raise _Refused(400, "Invalid public key")

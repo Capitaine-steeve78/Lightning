@@ -117,7 +117,7 @@ def extract(archive: Path, target: Path) -> None:
         tar.extractall(target, filter="data")
 
 
-def link_shared(app: Path, new: Path, old: Path | None, protect: dict[PurePosixPath, bool]) -> None:
+def link_shared(app: Path, new: Path, old: Path | None, protect: dict[PurePosixPath, bool], seed: bool) -> None:
     for path, is_dir in protect.items():
         shared, mine = app / "shared" / path, new / path
         shared.parent.mkdir(parents=True, exist_ok=True)
@@ -128,6 +128,8 @@ def link_shared(app: Path, new: Path, old: Path | None, protect: dict[PurePosixP
                 before.rename(shared)
                 before.symlink_to(shared)
             elif mine.exists():
+                if not seed:  # dev files never become the data that prod will keep
+                    continue
                 mine.rename(shared)
             elif is_dir:
                 shared.mkdir()
@@ -221,7 +223,7 @@ def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run
     old = current if current in healthy else next(iter(healthy), None)
     if new in healthy:
         raise LtngError(f"Version {version} is already installed")
-    before = current if current.is_dir() else old
+    before = old or (current if current.is_dir() else None)  # prod data wins over dev's
 
     try:
         if new.exists():
@@ -230,7 +232,7 @@ def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run
         extract(archive, new)
         if (new / "uv.lock").is_file():
             command(run, ["uv", "sync", "--frozen"], new)
-        link_shared(app, new, before, protect)
+        link_shared(app, new, before, protect, seed=not dev)
         (new / OWN_DIR).mkdir()
         # services get a minimal PATH, keep the receiver's so that uv is found
         (new / OWN_DIR / "start.sh").write_text(

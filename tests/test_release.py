@@ -200,3 +200,14 @@ def test_receiver_unit(env, tmp_path, monkeypatch):
     assert f'ExecStart="{sys.executable}" "-m" "lightning_deploy.cli" "server" "run" "--port" "9000" "--allow-public"' in unit
     assert "s %%t" in unit
     assert events[0] == "code" and ["systemctl", "--user", "restart", "ltng-receiver.service"] in events
+
+
+def test_dev_never_replaces_prod_data(env):
+    deploy, app, _, _ = env
+    deploy("1.0.0", {"main.py": "x"})
+    (app / "current/data.db").write_text("prod")  # written by the running service
+    dev = {"env": "dev", "commit": "abc1234"}
+    deploy("1.0.0-dev+abc1234", {"data.db": "dev", "seed.db": "dev"}, protect=["seed.db"], **dev)
+    assert not (app / "shared/seed.db").exists()
+    deploy("2.0.0", {"main.py": "y"}, protect=["data.db"])
+    assert (app / "current/data.db").read_text() == "prod"

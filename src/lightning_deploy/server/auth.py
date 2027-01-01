@@ -145,7 +145,10 @@ def pair(state: Path, secret: str, public: str, user: str) -> bool:
             return False
         path.unlink()
         keys = _load(state / "keys.json")
+        had_admin = _has_admin(keys)
         keys[protocol.key_id(public)] = {"public": public, "user": user, "role": pending.get("role", "admin")}
+        if had_admin and not _has_admin(keys):  # the only admin pairing again with a lesser code
+            return False
         _save(state / "keys.json", keys)
     return True
 
@@ -161,15 +164,20 @@ def find_key(state: Path, key_id: str) -> dict | None:
     return list_keys(state).get(key_id)
 
 
+def _has_admin(keys: dict) -> bool:
+    return any(key.get("role", "admin") == "admin" for key in keys.values())
+
+
 def remove_key(state: Path, key_id: str) -> None:
     with _locked(state):
         keys = _load(state / "keys.json")
         if key_id not in keys:
             raise protocol.LtngError(f"No key {key_id!r}")
         removed = keys.pop(key_id)
-        if removed.get("role", "admin") == "admin" and not any(k.get("role", "admin") == "admin" for k in keys.values()):
+        if removed.get("role", "admin") == "admin" and not _has_admin(keys):
             raise protocol.LtngError("This is the last admin key: pair another admin first")
         _save(state / "keys.json", keys)
+        (state / "pairing.json").unlink(missing_ok=True)  # the removed person may have created a code
 
 
 def use_nonce(state: Path, key_id: str, nonce: str, sent: int) -> bool:

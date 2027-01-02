@@ -45,17 +45,3 @@ jobs:
           & "$app\bin\ltng.exe" uninstall --confirm
           Start-Sleep 20
           if ((Test-Path "$app\tools") -or (Test-Path "$app\bin\ltng.exe")) { throw 'ltng is still there' }
-      - name: TEMP latency
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $ErrorActionPreference = "Continue"
-          .\install.ps1 | Out-Null
-          $app = "$env:LOCALAPPDATA\Programs\Lightning"
-          $py = "$app\tools\lightning-deploy\Scripts\python.exe"
-          function t($name, $block) { 1..5 | % { "{0}: {1:N0} ms" -f $name, (Measure-Command $block).TotalMilliseconds } }
-          t 'ltng.exe' { & "$app\bin\ltng.exe" --help }
-          t 'venv python pass' { & $py -c pass }
-          t 'venv python -m cli' { & $py -m lightning_deploy.cli --help }
-          cmd /c "`"$py`" -X importtime -c `"import lightning_deploy.cli`" 2>&1" | Select-Object -Last 45
-          Get-Content "$app\tools\lightning-deploy\pyvenv.cfg"

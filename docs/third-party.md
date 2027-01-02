@@ -34,6 +34,7 @@ version has been checked and before anything is installed.
 | `date` | UTC, ISO 8601, to the second |
 | `archive` | path where the archive will be if you answer `handled` |
 | `sha256` | SHA-256 of the archive, hex |
+| `nonce` | random, different for each request |
 
 `commit` is what the sender says; only `sha256` identifies the content.
 
@@ -53,11 +54,21 @@ def authentic(secret: str, body: bytes, signature: str) -> bool:
 
 ## Response
 
-A 2xx response with a JSON body, 64 KiB at most:
+A 2xx response with a JSON body, 64 KiB at most, **signed with the same secret**:
 
 ```json
 {"decision": "allow", "reason": "optional text"}
 ```
+
+The response header `X-Ltng-Signature` is the HMAC-SHA256, in hex, of the
+request's `X-Ltng-Signature` value followed by the raw response body:
+
+```python
+def sign_answer(secret: str, request_signature: str, body: bytes) -> str:
+    return hmac.new(secret.encode(), request_signature.encode() + body, hashlib.sha256).hexdigest()
+```
+
+An answer without the right signature counts as no answer.
 
 `reason` is cut at 500 characters and shown to the person deploying for `refuse`
 and `handled`.
@@ -71,9 +82,12 @@ and `handled`.
 | `handled` | Lightning keeps the archive and installs nothing; the deployment succeeds. |
 | no answer | Nothing is installed; the deployment fails. |
 
-"No answer" covers a timeout (30 s), a connection or certificate error, a non-2xx
+"No answer" covers a timeout (30 s in total), a missing or wrong signature, a connection or certificate error, a non-2xx
 status, a redirect (not followed), invalid JSON and an unknown `decision`. No
 proxy is used. With `https://`, the certificate must be trusted by the server.
+
+Nothing is installed either if the sender's key was removed, or the program changed
+or removed, before the answer.
 
 Because the number is reserved before asking, a refused or unanswered prod
 version can be retried only with the same commit.

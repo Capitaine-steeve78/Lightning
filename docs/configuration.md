@@ -32,7 +32,7 @@ arch = "amd64"
 | `project.name` | string | required | Lowercase letters, digits and `-`; starts with a letter or digit; 41 characters at most; not `receiver`. Names the service `ltng-<name>`. |
 | `project.version` | string | required | Prod version: one to four numbers, optional `v`. See the [version rule](usage.md#version-rule). |
 | `project.version_name` | string | `""` | Optional release title, passed to the third-party program. |
-| `server.host` | string | required | Server address, the same as in `ltng pair`. |
+| `server.host` | string | required | Server address (host name or IP address), the same as in `ltng pair`. |
 | `server.port` | integer | `7420` | Receiver port, 1 to 65535. |
 | `service.exec` | string | required | Start command, one line, run by `/bin/sh` in the release folder. |
 | `service.protect` | list of strings | `[]` | Relative paths kept on the server across versions. [End folders with `/`](usage.md#protected-files-and-folders). |

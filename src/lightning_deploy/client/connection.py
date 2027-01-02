@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import ssl
+import sys
 import time
 from pathlib import Path
 
@@ -23,7 +24,16 @@ REPLY_TIMEOUT = 900  # the server installs dependencies and watches the service 
 
 def _home() -> Path:
     home = Path(os.environ.get("LTNG_HOME") or Path.home() / ".ltng")
+    if sys.platform == "win32":
+        # Windows ignores the 0600 of key.pem: only the user's own folder is closed to the other accounts
+        if not home.resolve().is_relative_to(Path.home().resolve()):
+            raise LtngError(f"LTNG_HOME must be inside {Path.home()}: other users of this PC could read your key in {home}")
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return home
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = home.stat()
+    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise LtngError(f"Other users can change {home}: it must belong to you, with `chmod 700`")
     return home
 
 
@@ -67,17 +77,6 @@ def _connect(host: str, port: int, fingerprint: str) -> http.client.HTTPSConnect
     return conn
 
 
-def _printable(value):
-    """Server text goes to a terminal: no escape sequences or other control characters."""
-    if isinstance(value, str):
-        return "".join(c if c.isprintable() or c in "\n\t" else "?" for c in value)
-    if isinstance(value, list):
-        return [_printable(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _printable(item) for key, item in value.items()}
-    return value
-
-
 def _post(conn: http.client.HTTPSConnection, path: str, body, headers: dict) -> dict:
     try:
         conn.sock.settimeout(REPLY_TIMEOUT)
@@ -92,7 +91,7 @@ def _post(conn: http.client.HTTPSConnection, path: str, body, headers: dict) -> 
     finally:
         conn.close()
     try:
-        reply = _printable(json.loads(raw))
+        reply = protocol.printable(json.loads(raw))
         if status == 200 and reply["ok"]:
             return reply
         error = str(reply["error"])
@@ -117,7 +116,7 @@ def _signed(config: Config, path: str, meta: dict, body, body_sha: str, size: in
     fingerprint = _servers().get(f"{config.host}:{config.port}")
     if not fingerprint:
         raise LtngError(f"Not paired with {config.host}:{config.port}: "
-                        f"run `ltng pair {config.host} <code> --port {config.port}`")
+                        f"run `ltng pair {config.host} --port {config.port}`")
     key = _key()
     conn = _connect(config.host, config.port, fingerprint)
     stamp, nonce, encoded = str(int(time.time())), secrets.token_hex(16), protocol.encode_meta(meta)

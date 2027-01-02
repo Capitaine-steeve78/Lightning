@@ -42,10 +42,11 @@ refuses to overwrite an existing file.
 ## pair
 
 ```sh
-ltng pair HOST [CODE] [--port PORT]
+ltng pair HOST [--port PORT]
 ```
 
-Leave `CODE` out to be asked for it: other users of the PC can read command lines.
+It asks for the pairing code, or reads it from standard input in a script: other
+users of the PC can read command lines.
 
 Registers this computer's key on a receiver. Use the same `HOST` and port as in
 `lightning.conf`: the pairing is stored under that exact address.
@@ -59,7 +60,8 @@ ltng deploy [-m MESSAGE] [--confirm] [--dev] [--push] [-C DIR]
 The project directory must be inside a Git repository. The steps are:
 
 1. Ask the receiver for the current prod version.
-2. Prod only: settle the version, confirm, ask for a commit message.
+2. List the new files that will be added to Git.
+   Prod only: settle the version, confirm, ask for a commit message.
 3. Stage the changed files of the project directory and check that the tracked
    `.py` files compile.
 4. Go projects: build the program. Run the `[checks]` commands.
@@ -141,7 +143,8 @@ Only files that are in the commit are sent, so files ignored by Git are not.
 In addition, these are never added or sent, at any depth and in any letter case:
 
 - `.env`, `.env.*` (this includes `.env.example`)
-- `*.pem`, `id_rsa*`, `id_ed25519*`
+- `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`
+- `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`
 - `.git`, `.venv`, `__pycache__`
 - everything listed in `protect`
 - symbolic links
@@ -209,8 +212,9 @@ ltng keys invite dev      # or prod, admin
 ltng keys remove <id>
 ```
 
-`invite` prints the `ltng pair` line and the code to give to the person. A user name
-already taken by another key gets a number (`ann-2`). A new code replaces
+`invite` prints the `ltng pair` line and the code to give to the person. User
+names are reduced to unaccented letters, digits, `.`, `_` and `-`, and one already
+taken by another key gets a number (`ann-2`). A new code replaces
 any pending one. The last admin key cannot be removed. On the server itself,
 `ltng server pair [--role dev|prod|admin]` does the same as `invite`.
 

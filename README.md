@@ -52,7 +52,7 @@ To update later: `ltng update`.
 2. On the PC, within 15 minutes:
 
    ```sh
-   ltng pair <server-address> <code>
+   ltng pair <server-address>    # asks for the code
    ```
 
 3. In your project directory:

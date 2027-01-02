@@ -5,7 +5,7 @@ import sys
 
 from . import update
 from .client import commands
-from .protocol import LtngError
+from .protocol import LtngError, printable
 from .server import setup
 
 
@@ -34,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except LtngError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print(f"Error: {printable(str(exc))}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

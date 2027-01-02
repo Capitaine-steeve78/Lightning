@@ -55,11 +55,12 @@ program, or one stolen key gives away the whole server. Prefer a normal user.
 - Anyone who has the receiver's user or root on the server.
 - Bad dependencies: `uv sync` runs on the server as the receiver's user.
 - Secrets already committed to your Git history (`--push` pushes them).
-- Denial of service from a machine on your network, beyond basic connection and
-  time limits.
+- Denial of service from a machine on your network, beyond basic limits: when the
+  receiver is full, the oldest connection without a valid signature is closed.
 - Data damage: protected data is shared by prod and dev and is never rolled back
   or backed up.
 - Skipping the third-party program: code already deployed can remove its
   configuration.
-- A third-party program over plain `http://` on a network: its answer is not
-  signed. Use `https://` or `127.0.0.1`.
+- Reading what is sent to a third-party program over plain `http://` on a network
+  (commands, user name, release notes). Its answer is signed and cannot be forged.
+  Use `https://` or `127.0.0.1`.

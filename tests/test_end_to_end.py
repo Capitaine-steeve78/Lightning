@@ -16,14 +16,24 @@ from lightning_deploy import cli
 from lightning_deploy.server import http, receive, release
 
 
+def pair(monkeypatch, code, port):
+    with monkeypatch.context() as patch:
+        patch.setattr("builtins.input", lambda prompt="": code)
+        assert cli.main(["pair", "127.0.0.1", "--port", str(port)]) == 0
+
+
 @pytest.fixture
 def receiver(tmp_path, monkeypatch):
+    user = os.geteuid() or 1000  # run as root, the tests pretend to be a normal user
+    for name in ("pc", "colleague"):
+        (tmp_path / name).mkdir(mode=0o700)
+        os.chown(tmp_path / name, user, -1)
     monkeypatch.setenv("LTNG_HOME", str(tmp_path / "pc"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))  # user units are written under HOME
     for name in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{name}_NAME", "t")
         monkeypatch.setenv(f"GIT_{name}_EMAIL", "t@example.com")
-    monkeypatch.setattr(release.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(release.os, "geteuid", lambda: user)
 
     def run(command, cwd=None):
         broken = command[:1] == ["/bin/sh"]  # the project's `check` command
@@ -47,8 +57,7 @@ def receiver(tmp_path, monkeypatch):
     def deploy():
         return cli.main(["deploy", "-C", str(project), "--confirm", "-m", "msg"])
 
-    code = http.new_pairing_code(state)
-    assert cli.main(["pair", "127.0.0.1", code, "--port", str(port)]) == 0
+    pair(monkeypatch, http.new_pairing_code(state), port)
     yield state, project, config, deploy, port
     server.shutdown()
     server.server_close()
@@ -98,15 +107,21 @@ def test_dev_versions_roles_and_third_party(receiver, tmp_path, monkeypatch, cap
     assert current.resolve().name == "1.1.0"
 
     # third party
-    seen, answer = [], [None]
+    seen, answer, secret, forged, meanwhile = [], [None], "", False, []
 
     class Third(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             seen.append((body, self.headers["X-Ltng-Signature"]))
             self.send_response(200 if answer[0] else 500)
+            reply = json.dumps({"decision": answer[0], "reason": "because"}).encode()
+            signed = self.headers["X-Ltng-Signature"].encode() + reply
+            self.send_header("X-Ltng-Signature", "0" * 64 if forged else
+                             hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest())
             self.end_headers()
-            self.wfile.write(json.dumps({"decision": answer[0], "reason": "because"}).encode())
+            if meanwhile:
+                meanwhile.pop()()
+            self.wfile.write(reply)
 
         def log_message(self, *args):
             pass
@@ -129,6 +144,19 @@ def test_dev_versions_roles_and_third_party(receiver, tmp_path, monkeypatch, cap
         assert (info["version"], info["env"], info["notes"]) == ("1.4.0", "prod", "msg")
         assert (state / "handled/demo/1.4.0.tar.gz").is_file()
         assert current.resolve().name == "1.5.0"
+
+        # an answer without the secret, and a key or a program removed before the answer: nothing is installed
+        config("1.6.0")
+        forged = True
+        assert deploy() == 1
+        forged = False
+        keys = (state / "keys.json").read_bytes()
+        meanwhile.append(lambda: (state / "keys.json").write_text("{}"))
+        assert deploy() == 1
+        (state / "keys.json").write_bytes(keys)
+        meanwhile.append(lambda: (state / "hook.json").write_text("{}"))
+        assert deploy() == 1
+        assert current.resolve().name == "1.5.0"
         assert cli.main(["hook", "remove", "-C", str(project)]) == 0
     finally:
         third.shutdown()
@@ -139,7 +167,7 @@ def test_dev_versions_roles_and_third_party(receiver, tmp_path, monkeypatch, cap
     assert cli.main(["keys", "invite", "dev", "-C", str(project)]) == 0
     code = capsys.readouterr().out.split("when asked:")[1].split()[0]
     monkeypatch.setenv("LTNG_HOME", str(tmp_path / "colleague"))
-    assert cli.main(["pair", "127.0.0.1", code, "--port", str(port)]) == 0
+    pair(monkeypatch, code, port)
     config("2.0.0")
     assert deploy() == 1
     assert cli.main(["deploy", "-C", str(project), "--dev"]) == 0

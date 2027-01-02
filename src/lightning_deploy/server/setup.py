@@ -17,8 +17,24 @@ def state_dir() -> Path:
     if sys.platform == "win32":
         raise LtngError("The receiver only runs on Linux")
     if os.environ.get("LTNG_STATE"):
-        return Path(os.environ["LTNG_STATE"]).resolve()
-    return Path("/var/lib/ltng") if os.geteuid() == 0 else Path.home() / ".local/share/ltng"
+        state = Path(os.environ["LTNG_STATE"]).resolve()
+    else:
+        state = Path("/var/lib/ltng") if os.geteuid() == 0 else Path.home() / ".local/share/ltng"
+    _check_state(state)
+    return state
+
+
+def _check_state(state: Path) -> None:
+    """The state decides what the receiver runs, and holds the projects' data: nobody else may enter it."""
+    nearest = next(path for path in (state, *state.parents) if path.exists())
+    if os.geteuid() == 0 and not _root_only(str(nearest)):
+        raise LtngError(f"Other users can change {nearest} or a folder above it: a root receiver needs a state folder "
+                        "(LTNG_STATE) where only root can write")
+    if nearest == state:
+        info = state.stat()
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise LtngError(f"Other users can read or change {state}: it must belong to the receiver's user, closed to "
+                            f"the others. If nothing else uses that folder: chmod 700 {state}")
 
 
 def pairing_code(state: Path, role: str = "admin") -> str:
@@ -84,6 +100,7 @@ def install(args: argparse.Namespace) -> int:
     if os.geteuid() != 0:
         print("To keep it running after logout, an administrator must run once: loginctl enable-linger <user>")
     print(f"Pairing code (valid 15 minutes, one use): {code}")
+    print("On the PC, run `ltng pair <this server's address>` and paste it when asked.")
     return 0
 
 

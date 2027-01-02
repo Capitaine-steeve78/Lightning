@@ -12,7 +12,6 @@ import ipaddress
 import json
 import os
 import secrets
-import tempfile
 import time
 from pathlib import Path
 
@@ -63,16 +62,6 @@ def _locked(state: Path):
         os.close(fd)
 
 
-def _write(path: Path, data: bytes) -> None:
-    """Atomic replace; mkstemp creates the file 0600."""
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
-    with os.fdopen(fd, "wb") as file:
-        file.write(data)
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(tmp, path)
-
-
 def _load(path: Path) -> dict:
     try:
         return json.loads(path.read_bytes())
@@ -81,7 +70,7 @@ def _load(path: Path) -> dict:
 
 
 def _save(path: Path, value: dict) -> None:
-    _write(path, json.dumps(value).encode())
+    protocol.write_atomic(path, json.dumps(value).encode())
 
 
 def ensure_certificate(state: Path) -> tuple[Path, Path, bytes]:
@@ -103,8 +92,8 @@ def ensure_certificate(state: Path) -> tuple[Path, Path, bytes]:
                 .sign(key, hashes.SHA256())
             )
             pem = serialization.Encoding.PEM
-            _write(key_path, key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-            _write(cert_path, cert.public_bytes(pem))
+            protocol.write_atomic(key_path, key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+            protocol.write_atomic(cert_path, cert.public_bytes(pem))
         cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
     return cert_path, key_path, cert.public_bytes(serialization.Encoding.DER)
 
@@ -113,13 +102,16 @@ def _digest(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def new_pairing_code(state: Path, role: str = "admin") -> str:
+def new_pairing_code(state: Path, role: str = "admin", by: str | None = None) -> str:
     """Replace any pending code. The printed code carries the certificate fingerprint."""
     if role not in ROLES:
         raise protocol.LtngError(f"Unknown role {role!r}: choose {', '.join(ROLES)}")
     der = ensure_certificate(state)[2]
     secret = secrets.token_hex(16)
     with _locked(state):
+        # checked again under the lock: the asking key may have been removed since the request was signed
+        if by and (key := _load(state / "keys.json").get(by)) is None or by and key.get("role", "admin") != "admin":
+            raise protocol.LtngError("Your key no longer has the admin role")
         _save(state / "pairing.json", {"hash": _digest(secret), "expires": time.time() + PAIRING_TTL, "role": role})
     return f"{secret}-{protocol.fingerprint(der)}"
 
@@ -146,6 +138,11 @@ def pair(state: Path, secret: str, public: str, user: str) -> bool:
         path.unlink()
         keys = _load(state / "keys.json")
         had_admin = _has_admin(keys)
+        # a name says who deployed: nobody may take another key's name
+        taken = {key["user"].casefold() for i, key in keys.items() if i != protocol.key_id(public)}
+        base, number = user, 2
+        while user.casefold() in taken:
+            user, number = f"{base}-{number}", number + 1
         keys[protocol.key_id(public)] = {"public": public, "user": user, "role": pending.get("role", "admin")}
         if had_admin and not _has_admin(keys):  # the only admin pairing again with a lesser code
             return False

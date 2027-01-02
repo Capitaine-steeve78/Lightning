@@ -209,7 +209,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _Refused(400, "This request takes no body")
         action = meta.get("action")
         self._require(key, "status" if action == "status" else "manage")
-        state = self.server.state
+        state, key_id = self.server.state, self.headers[protocol.H_KEY]
         try:
             if action == "status":
                 return 200, {"ok": True, "current": release.latest(state, meta.get("project"))}
@@ -217,12 +217,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 keys = [{"id": i, "user": k["user"], "role": k["role"]} for i, k in auth.list_keys(state).items()]
                 return 200, {"ok": True, "keys": keys}
             if action == "keys-invite":
-                return 200, {"ok": True, "code": auth.new_pairing_code(state, str(meta.get("role")))}
+                return 200, {"ok": True, "code": auth.new_pairing_code(state, str(meta.get("role")), by=key_id)}
             if action == "keys-remove":
-                auth.remove_key(state, str(meta.get("id")))
-                return 200, {"ok": True}
+                removed = str(meta.get("id"))
+                auth.remove_key(state, removed)
+                if hook.set_by(state) != removed:
+                    return 200, {"ok": True}
+                return 200, {"ok": True, "warning": "This key had set the third-party program, which is still active: "
+                                                    "check it with `ltng hook show`"}
             if action == "hook-set":
-                return 200, {"ok": True, "secret": hook.set_url(state, meta.get("url"))}
+                return 200, {"ok": True, "secret": hook.set_url(state, meta.get("url"), by=key_id)}
             if action == "hook-show":
                 return 200, {"ok": True, "url": hook.url(state)}
             if action == "hook-remove":
@@ -246,11 +250,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not self.server.deploying.acquire(blocking=False):
             raise _Refused(409, "Another deployment is running, try again later")
         try:
-            return self._install(meta, length, body_sha)
+            return self._install(meta, length, body_sha, self.headers[protocol.H_KEY])
         finally:
             self.server.deploying.release()
 
-    def _install(self, meta: dict, length: int, body_sha: str) -> tuple[int, dict]:
+    def _install(self, meta: dict, length: int, body_sha: str, key_id: str) -> tuple[int, dict]:
         with tempfile.NamedTemporaryFile(dir=self.server.state, prefix="upload-", suffix=".tar.gz") as file:
             digest = hashlib.sha256()
             self.deadline.start(BODY_DEADLINE)
@@ -265,6 +269,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             file.flush()
             if not hmac.compare_digest(digest.hexdigest(), body_sha):
                 raise _Refused(400, "The archive does not match its signed hash")
+            # an upload can last minutes: the key may have been removed meanwhile
+            key = auth.find_key(self.server.state, key_id)
+            if key is None:
+                raise _Refused(401, "Your key was removed during the upload: nothing was installed")
+            self._require(key, f"deploy-{meta['env']}")
             try:
                 message = self.server.install(meta, Path(file.name))
             except RolledBack as exc:

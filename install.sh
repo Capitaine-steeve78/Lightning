@@ -27,8 +27,13 @@ if ! command -v uv >/dev/null; then
 fi
 
 # from a clone, install that code; otherwise (piped from the web) fetch it
-source=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-grep -qs '^name = "lightning-deploy"' "$source/pyproject.toml" || source=git+https://github.com/Capitaine-steeve78/Lightning
+source=git+https://github.com/Capitaine-steeve78/Lightning
+# piped from the web, $0 is the shell and the current directory says nothing: only trust it for the script file
+case "$0" in
+    install.sh | */install.sh)
+        here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+        if grep -qs '^name = "lightning-deploy"' "$here/pyproject.toml"; then source=$here; fi ;;
+esac
 uv tool install --compile-bytecode --force --reinstall --python '>=3.12' "$source"
 
 case ":$old_path:" in

@@ -42,8 +42,10 @@ refuses to overwrite an existing file.
 ## pair
 
 ```sh
-ltng pair HOST CODE [--port PORT]
+ltng pair HOST [CODE] [--port PORT]
 ```
+
+Leave `CODE` out to be asked for it: other users of the PC can read command lines.
 
 Registers this computer's key on a receiver. Use the same `HOST` and port as in
 `lightning.conf`: the pairing is stored under that exact address.
@@ -155,7 +157,9 @@ protect = ["data/", "settings.json"]
 ```
 
 Protected entries live on the server only, are shared by all versions, and are
-linked into each release. Rollback does not restore their content.
+linked into each release. Rollback does not restore their content. If your program saves a
+protected file by replacing it, the next deployment moves the new file back into place and
+keeps the older one beside it as `<name>.ltng-old`.
 
 **End folders with `/`.** The server then creates the folder. A file entry is not
 created: your program creates it, or it is taken from what the previous release
@@ -205,7 +209,8 @@ ltng keys invite dev      # or prod, admin
 ltng keys remove <id>
 ```
 
-`invite` prints the `ltng pair` line to give to the person. A new code replaces
+`invite` prints the `ltng pair` line and the code to give to the person. A user name
+already taken by another key gets a number (`ann-2`). A new code replaces
 any pending one. The last admin key cannot be removed. On the server itself,
 `ltng server pair [--role dev|prod|admin]` does the same as `invite`.
 

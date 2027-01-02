@@ -63,6 +63,9 @@ def commit(project: Path, config: Config, message: str, before_commit=None) -> s
     """Commit the project directory only and return the commit id."""
     if _git(project, "rev-parse", "--is-inside-work-tree", ok=(0, 128)).stdout.strip() != b"true":
         raise LtngError(f"{project} is not in a git repository: run `git init` there first")
+    # "git add" below would mark conflicts as solved and send their markers
+    if _git(project, "ls-files", "-u").stdout:
+        raise LtngError("Unresolved merge conflicts: solve them and `git add` the files first")
     changed = _sendable(project, config.protect, "ls-files", "-o", "-m", "-d", "--exclude-standard")
     if changed:
         _git(project, "add", "-A", paths=changed)

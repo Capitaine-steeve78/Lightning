@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from ..protocol import PROJECT_NAME, LtngError, version_key
+from ..protocol import PROJECT_NAME, LtngError, version_key, write_atomic
 
 KEEP = 3
 OWN_DIR = ".ltng"  # ours inside a release: start.sh and the "healthy" marker
@@ -117,6 +117,26 @@ def extract(archive: Path, target: Path) -> None:
         tar.extractall(target, filter="data")
 
 
+def keep_replaced(app: Path, live: Path, protect: dict[PurePosixPath, bool]) -> None:
+    """A program that saves by renaming replaces our link with a real file: that file is now the data."""
+    record = live / OWN_DIR / "protected"
+    linked = record.read_text().splitlines() if record.is_file() else []
+    for path in protect:
+        mine, shared = live / path, app / "shared" / path
+        # a dev release may hold its own files at paths it did not protect
+        if live.name.startswith("dev-") and str(path) not in linked:
+            continue
+        # resolve() differs when a parent is itself a link into shared: nothing was replaced then
+        if mine.is_symlink() or not mine.exists() or not os.path.lexists(shared) or mine.resolve() == shared.resolve():
+            continue
+        backup = shared.with_name(shared.name + ".ltng-old")
+        if backup.is_dir() and not backup.is_symlink():
+            shutil.rmtree(backup)
+        shared.replace(backup)
+        mine.rename(shared)
+        mine.symlink_to(shared)
+
+
 def link_shared(app: Path, new: Path, old: Path | None, protect: dict[PurePosixPath, bool], seed: bool) -> None:
     for path, is_dir in protect.items():
         shared, mine = app / "shared" / path, new / path
@@ -172,6 +192,37 @@ def start(app: Path, unit: str, meta: dict, run: Runner) -> None:
         command(run, ["/bin/sh", "-c", meta["check"]], current.resolve())
 
 
+def roll_back(app: Path, unit: str, old: Path | None, run: Runner) -> str:
+    """Go back to `old`, or stop the service if there is none; say what was done."""
+    if old:
+        switch(app, old.name)
+        run(systemctl() + ["reset-failed", unit], None)  # a crash loop hits the start limit
+        code, output = run(systemctl() + ["restart", unit], None)
+        return f"rolled back to {old.name}" + (f", which failed to restart: {output.strip()}" if code else "")
+    run(systemctl() + ["stop", unit], None)
+    run(systemctl() + ["disable", unit], None)
+    (app / "current").unlink(missing_ok=True)
+    return "the service is stopped"
+
+
+def recover(state: Path, run: Runner = subprocess_run) -> None:
+    """At receiver start: clean up after a deployment that was cut by a crash, a reboot or an update."""
+    for upload in state.glob("upload-*.tar.gz"):
+        upload.unlink(missing_ok=True)
+    for app in state.resolve().glob("apps/*"):
+        try:
+            current = (app / "current").resolve()
+            # dev releases are never marked healthy and never rolled back
+            if not (app / "current").is_symlink() or current.name.startswith("dev-") \
+                    or (current / OWN_DIR / "healthy").is_file():
+                continue
+            outcome = roll_back(app, f"ltng-{app.name}.service", next(iter(healthy_releases(app)), None), run)
+            shutil.rmtree(current, ignore_errors=True)
+            print(f"{app.name}: version {current.name} was never checked, {outcome}")
+        except (LtngError, OSError) as exc:
+            print(f"{app.name}: recovery failed: {exc}")
+
+
 def _app(state: Path, project: str) -> Path:
     return state.resolve() / "apps" / project
 
@@ -206,7 +257,7 @@ def reserve(state: Path, meta: dict) -> None:
     if used.setdefault(number, meta["commit"]) != meta["commit"]:
         raise LtngError(f"Version {version} was already used for another commit: use a new version number")
     app.mkdir(parents=True, exist_ok=True)
-    record.write_text(json.dumps(used))
+    write_atomic(record, json.dumps(used).encode())
 
 
 def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run) -> str:
@@ -232,8 +283,11 @@ def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run
         extract(archive, new)
         if (new / "uv.lock").is_file():
             command(run, ["uv", "sync", "--frozen"], new)
+        if current.is_dir():
+            keep_replaced(app, current, protect)
         link_shared(app, new, before, protect, seed=not dev)
         (new / OWN_DIR).mkdir()
+        (new / OWN_DIR / "protected").write_text("".join(f"{path}\n" for path in protect))
         # services get a minimal PATH, keep the receiver's so that uv is found
         (new / OWN_DIR / "start.sh").write_text(
             f"#!/bin/sh\nexport PATH={shlex.quote(os.environ.get('PATH', os.defpath))}\n{meta['exec']}\n")
@@ -250,16 +304,7 @@ def install(state: Path, meta: dict, archive: Path, run: Runner = subprocess_run
         if dev:
             raise LtngError(f"Dev version {version} is installed but failed ({exc}): "
                             "dev has no rollback, fix it and deploy again") from exc
-        if old:
-            switch(app, old.name)
-            run(systemctl() + ["reset-failed", unit], None)  # a crash loop hits the start limit
-            code, output = run(systemctl() + ["restart", unit], None)
-            outcome = f"rolled back to {old.name}" + (f", which failed to restart: {output.strip()}" if code else "")
-        else:
-            run(systemctl() + ["stop", unit], None)
-            run(systemctl() + ["disable", unit], None)
-            (app / "current").unlink(missing_ok=True)
-            outcome = "the service is stopped"
+        outcome = roll_back(app, unit, old, run)
         shutil.rmtree(new, ignore_errors=True)
         raise RolledBack(f"Version {version} failed ({exc}): {outcome}") from exc
 

@@ -6,7 +6,7 @@ import shutil
 import socket
 from pathlib import Path
 
-from ..protocol import LtngError
+from ..protocol import LtngError, write_atomic
 from . import hook, release
 
 KEEP_HANDLED = 3
@@ -22,7 +22,8 @@ def receive(state: Path, meta: dict, archive: Path, run: release.Runner = releas
     decision, reason = hook.ask(state, {
         "project": project, "server": socket.gethostname(), "env": meta["env"], "version": version,
         "version_name": meta["version_name"], "user": meta["user"], "commit": meta["commit"],
-        "notes": meta["message"], "date": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "notes": meta["message"], "exec": meta["exec"], "check": meta["check"], "protect": meta["protect"],
+        "date": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
         # where the files will be if it answers "handled"
         "archive": str(kept), "sha256": sha,
     })
@@ -40,5 +41,5 @@ def receive(state: Path, meta: dict, archive: Path, run: release.Runner = releas
         old.unlink()
     if meta["env"] == "prod":
         app = state.resolve() / "apps" / project
-        (app / "handled").write_text(version)
+        write_atomic(app / "handled", version.encode())
     return f"The third-party program takes care of {project} {version}{because}: ltng installed nothing"

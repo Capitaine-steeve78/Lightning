@@ -32,6 +32,7 @@ def run_server(args: argparse.Namespace) -> int:
     from .receive import receive
 
     state = state_dir()
+    release.recover(state)
     serve(state, args.port, functools.partial(receive, state), args.allow_public)
     return 0
 
@@ -41,17 +42,38 @@ def pair(args: argparse.Namespace) -> int:
     return 0
 
 
+def _root_only(path: str) -> bool:
+    """True if only root (or the "staff" group, which Debian lets write /usr/local) can change `path`."""
+    given = Path(path)
+    if not given.is_absolute():
+        return False
+    try:
+        for part in {given, *given.parents, given.resolve(), *given.resolve().parents}:
+            info = part.stat()
+            if info.st_uid != 0 or info.st_mode & 0o002 or info.st_mode & 0o020 and info.st_gid not in (0, 50):
+                return False
+    except OSError:
+        return False
+    return True
+
+
 def install(args: argparse.Namespace) -> int:
-    if not shutil.which("uv"):
+    search = os.environ.get("PATH", os.defpath)
+    if os.geteuid() == 0:
+        # a root receiver running code another user can edit would give that user root
+        if os.stat(__file__).st_uid != 0 or not _root_only(sys.executable):
+            raise LtngError("This installation belongs to another user: install ltng as root itself, then retry")
+        kept = [entry for entry in search.split(os.pathsep) if _root_only(entry)]
+        for entry in sorted(set(search.split(os.pathsep)) - set(kept)):
+            print(f"Left out of the receiver's PATH, other users could change it: {entry!r}")
+        search = os.pathsep.join(kept)
+    if not shutil.which("uv", path=search):
         raise LtngError("uv is not in PATH: the services could not be built")
-    # a root receiver running code another user can edit would give that user root
-    if os.geteuid() == 0 and os.stat(__file__).st_uid != 0:
-        raise LtngError("This installation belongs to another user: install ltng as root itself, then retry")
     state = state_dir()
     command = [sys.executable, "-m", "lightning_deploy.cli", "server", "run", "--port", str(args.port)]
     if args.allow_public:
         command.append("--allow-public")
-    environment = [f"LTNG_STATE={state}", f"PATH={os.environ.get('PATH', os.defpath)}"]
+    environment = [f"LTNG_STATE={state}", f"PATH={search}"]
     service = "".join(f"Environment={release.quoted(value)}\n" for value in environment)
     service += "ExecStart=" + " ".join(release.quoted(part, command=True) for part in command) + "\n"
     # before the service starts, so that only one process creates the certificate

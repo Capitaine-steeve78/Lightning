@@ -28,9 +28,14 @@ version has been checked and before anything is installed.
 | `user` | user name recorded when the key was paired |
 | `commit` | commit id |
 | `notes` | commit message |
+| `exec` | start command that will run |
+| `check` | health check command that will run, may be empty |
+| `protect` | protected paths |
 | `date` | UTC, ISO 8601, to the second |
 | `archive` | path where the archive will be if you answer `handled` |
 | `sha256` | SHA-256 of the archive, hex |
+
+`commit` is what the sender says; only `sha256` identifies the content.
 
 ## Signature
 

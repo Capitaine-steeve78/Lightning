@@ -137,7 +137,7 @@ def test_dev_versions_roles_and_third_party(receiver, tmp_path, monkeypatch, cap
     # roles: a dev key can send to dev only, and manages nothing
     capsys.readouterr()
     assert cli.main(["keys", "invite", "dev", "-C", str(project)]) == 0
-    code = capsys.readouterr().out.split("ltng pair 127.0.0.1 ")[1].split()[0]
+    code = capsys.readouterr().out.split("when asked:")[1].split()[0]
     monkeypatch.setenv("LTNG_HOME", str(tmp_path / "colleague"))
     assert cli.main(["pair", "127.0.0.1", code, "--port", str(port)]) == 0
     config("2.0.0")

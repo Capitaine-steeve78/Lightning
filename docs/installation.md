@@ -10,19 +10,39 @@ machine you can afford to lose.
 
 | Machine | Needs |
 |---------|-------|
-| PC (Windows or Linux) | [UV](https://docs.astral.sh/uv/getting-started/installation/), Git; [Go](https://go.dev/doc/install) for Go projects |
-| Server | Linux with `systemd`, UV, Git (to clone Lightning) |
+| PC (Windows or Linux) | Git; [Go](https://go.dev/doc/install) for Go projects |
+| Server | Linux with `systemd`, Git, and `curl` or `wget` |
 
-Lightning needs Python 3.12 or newer; UV provides it.
+The install scripts add [UV](https://docs.astral.sh/uv/) if it is missing, and UV
+provides Python 3.12 or newer.
 
-## PC (Windows or Linux)
+## Install
+
+Linux (PC or server):
 
 ```sh
-git clone https://github.com/Capitaine-steeve78/Lightning.git
-cd Lightning
-uv tool install .
-uv tool update-shell   # if `ltng` is not found, then open a new shell
+curl -LsSf https://raw.githubusercontent.com/Capitaine-steeve78/Lightning/main/install.sh | sh
 ```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Capitaine-steeve78/Lightning/main/install.ps1 | iex
+```
+
+The script installs UV if it is missing, then `ltng` (also `lightning`).
+From a clone, run `sh install.sh` or
+`powershell -ExecutionPolicy Bypass -File .\install.ps1` instead.
+
+| Installed for | Program folder | Commands |
+|---------------|----------------|----------|
+| Windows user | `%LOCALAPPDATA%\Programs\Lightning` | its `bin` subfolder, added to `PATH` |
+| Linux user | `~/.local/share/lightning` | `~/.local/bin` |
+| Linux root | `/opt/lightning` | `/usr/local/bin` |
+
+Open a new terminal afterwards if `ltng` is not found.
+
+## PC
 
 Git must know who you are, because `ltng deploy` commits:
 
@@ -36,7 +56,7 @@ Your private key and the list of paired servers are kept in `~/.ltng`
 
 ## Server
 
-Install the same way, **logged in as the user that will run the services**, then:
+Run `install.sh` **logged in as the user that will run the services**, then:
 
 ```sh
 ltng server install
@@ -73,9 +93,9 @@ Log in directly as that user (for example over SSH), not with `su`, so that
 
 ### Root
 
-Clone and install **while logged in as root**: a root receiver refuses code
-owned by another user. Units are system units in `/etc/systemd/system`, and
-state is in `/var/lib/ltng`. Read the root caveat in [security.md](security.md).
+Run `install.sh` as root: a root receiver refuses code owned by another user.
+Units are system units in `/etc/systemd/system`, and state is in `/var/lib/ltng`.
+Read the root caveat in [security.md](security.md).
 
 `LTNG_STATE` overrides the state folder. `ltng server install` writes it into
 the receiver's unit; set the same value when you run `ltng server pair`.
@@ -93,19 +113,13 @@ access, see [usage.md](usage.md#keys).
 
 ## Upgrading
 
-Do the server and the PC together. In the cloned repository:
+Run the install script again, on the server and on the PC (from a clone, after
+`git pull`). On the server it restarts the receiver. Keys, the server
+certificate and installed releases are kept, so there is no need to pair again.
+Running services are not restarted.
 
-```sh
-git pull
-uv tool install --reinstall .
-```
+## Uninstalling
 
-Then, on the server only, restart the receiver:
-
-```sh
-systemctl --user restart ltng-receiver    # non-root
-systemctl restart ltng-receiver           # root
-```
-
-Keys, the server certificate and installed releases are kept, so there is no
-need to pair again. Running services are not restarted.
+Delete the program folder and the `ltng` and `lightning` commands listed above.
+On a server, first run `systemctl --user disable --now ltng-receiver` (as root:
+`systemctl disable --now ltng-receiver`).

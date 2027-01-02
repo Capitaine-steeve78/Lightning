@@ -58,4 +58,4 @@ Service logs: the same with `ltng-<name>`.
 | `This installation belongs to another user` | Clone and install Lightning as root itself. |
 | `systemctl --user ... failed` (cannot connect to bus) | Log in directly as the user, not with `su`, and enable lingering. |
 | Services stop when you log out | `sudo loginctl enable-linger <user>`. |
-| `ltng: command not found` | `uv tool update-shell`, then open a new shell. |
+| `ltng: command not found` | Open a new shell. Still missing: run the install script again. |

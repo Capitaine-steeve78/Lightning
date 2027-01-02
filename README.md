@@ -18,17 +18,23 @@ check and automatic rollback. It is meant for a LAN or a VPN.
 
 ## Install
 
-Needs [UV](https://docs.astral.sh/uv/getting-started/installation/) and Git, on
-both the PC and the server. On both:
+Needs Git. On both the PC and the server:
+
+Linux (PC or server):
 
 ```sh
-git clone https://github.com/Capitaine-steeve78/Lightning.git
-cd Lightning
-uv tool install .
-uv tool update-shell   # if `ltng` is not found, then open a new shell
+curl -LsSf https://raw.githubusercontent.com/Capitaine-steeve78/Lightning/main/install.sh | sh
 ```
 
-`ltng` and `lightning` are the same command.
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Capitaine-steeve78/Lightning/main/install.ps1 | iex
+```
+
+The script installs UV if it is missing, then `ltng` (also `lightning`).
+From a clone, run `sh install.sh` or
+`powershell -ExecutionPolicy Bypass -File .\install.ps1` instead.
 
 ## 5-minute quick start
 

@@ -3,6 +3,7 @@
 import argparse
 import sys
 
+from . import update
 from .client import commands
 from .protocol import LtngError
 from .server import setup
@@ -13,6 +14,7 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(required=True, metavar="command")
     commands.add_parsers(subparsers)
     setup.add_parsers(subparsers)
+    update.add_parsers(subparsers)
     args = parser.parse_args(argv)
     try:
         return args.func(args)

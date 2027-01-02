@@ -36,6 +36,8 @@ The script installs UV if it is missing, then `ltng` (also `lightning`).
 From a clone, run `sh install.sh` or
 `powershell -ExecutionPolicy Bypass -File .\install.ps1` instead.
 
+To update later: `ltng update`.
+
 ## 5-minute quick start
 
 1. On the server, as the user that will run the services:

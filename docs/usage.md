@@ -3,6 +3,15 @@
 `lightning` is the same command as `ltng`. `ltng --help` and
 `ltng <command> --help` list the options.
 
+## update
+
+```sh
+ltng update
+```
+
+Updates Lightning to the latest version: see
+[installation.md](installation.md#upgrading).
+
 ## init
 
 ```sh

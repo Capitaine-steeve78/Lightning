@@ -113,10 +113,18 @@ access, see [usage.md](usage.md#keys).
 
 ## Upgrading
 
-Run the install script again, on the server and on the PC (from a clone, after
-`git pull`). On the server it restarts the receiver. Keys, the server
-certificate and installed releases are kept, so there is no need to pair again.
-Running services are not restarted.
+Run this on the server and on the PC:
+
+```sh
+ltng update          # root installation on the server: sudo ltng update
+```
+
+It runs the latest install script from the `main` branch. On Windows the update
+continues in a new window. On the server it restarts the receiver. Keys, the
+server certificate and installed releases are kept, so there is no need to pair
+again. Running services are not restarted.
+
+If your `ltng` has no `update` command yet, run the install script again once.
 
 ## Uninstalling
 

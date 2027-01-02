@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from ..protocol import DEFAULT_PORT, LtngError
-from . import receive, release
+from . import release
 
 UNIT = "ltng-receiver.service"
 
@@ -29,9 +29,10 @@ def pairing_code(state: Path, role: str = "admin") -> str:
 
 def run_server(args: argparse.Namespace) -> int:
     from .http import serve
+    from .receive import receive
 
     state = state_dir()
-    serve(state, args.port, functools.partial(receive.receive, state), args.allow_public)
+    serve(state, args.port, functools.partial(receive, state), args.allow_public)
     return 0
 
 

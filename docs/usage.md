@@ -21,6 +21,13 @@ ltng uninstall [--confirm]
 Removes Lightning from this machine: see
 [installation.md](installation.md#uninstalling).
 
+## help and version
+
+```sh
+ltng help [command]    # same as ltng [command] --help
+ltng --version
+```
+
 ## init
 
 ```sh

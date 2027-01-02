@@ -1,12 +1,16 @@
 """What client and receiver must agree on. Standard library plus Ed25519."""
 
+from __future__ import annotations
+
 import base64
 import hashlib
 import json
 import re
+from typing import TYPE_CHECKING
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+if TYPE_CHECKING:  # cryptography is slow to load: only the commands that sign or verify pay for it
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
 
 DEFAULT_PORT = 7420
 MAX_ARCHIVE = 500 * 1024 * 1024
@@ -33,6 +37,8 @@ def version_key(version: str) -> tuple[int, ...]:
 
 
 def public_text(key: Ed25519PrivateKey | Ed25519PublicKey) -> str:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
     public = key.public_key() if isinstance(key, Ed25519PrivateKey) else key
     return base64.b64encode(public.public_bytes_raw()).decode()
 
@@ -69,6 +75,9 @@ def sign(key: Ed25519PrivateKey, server: str, method: str, path: str, time: str,
 
 
 def verify(public: str, signature: str, server: str, method: str, path: str, time: str, nonce: str, meta: str, body_sha: str) -> bool:
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
     try:
         key = Ed25519PublicKey.from_public_bytes(base64.b64decode(public, validate=True))
         key.verify(base64.b64decode(signature, validate=True), _signed_bytes(server, method, path, time, nonce, meta, body_sha))

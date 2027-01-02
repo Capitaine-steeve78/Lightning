@@ -29,7 +29,7 @@ fi
 # from a clone, install that code; otherwise (piped from the web) fetch it
 source=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 grep -qs '^name = "lightning-deploy"' "$source/pyproject.toml" || source=git+https://github.com/Capitaine-steeve78/Lightning
-uv tool install --force --reinstall --python '>=3.12' "$source"
+uv tool install --compile-bytecode --force --reinstall --python '>=3.12' "$source"
 
 case ":$old_path:" in
     *":$bin:"*) ;;

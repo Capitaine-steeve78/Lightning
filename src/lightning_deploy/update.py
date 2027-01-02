@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.request
 from pathlib import Path
 
 from .protocol import LtngError
@@ -36,6 +35,8 @@ def update(args: argparse.Namespace) -> int:
         _after_exit(f"irm {SCRIPT}ps1 | iex")
         print("The update continues in a new window.")
         return 0
+    import urllib.request
+
     try:
         with urllib.request.urlopen(SCRIPT + "sh", timeout=30) as response:
             script = response.read()

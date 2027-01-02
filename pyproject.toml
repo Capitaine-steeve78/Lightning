@@ -1,6 +1,6 @@
 [project]
 name = "lightning-deploy"
-version = "0.2.0"
+version = "0.3.0"
 description = "Deploy projects from a development machine to a Linux receiver"
 readme = "README.md"
 license = "Apache-2.0"

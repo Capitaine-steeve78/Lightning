@@ -20,7 +20,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 $source = 'git+https://github.com/Capitaine-steeve78/Lightning'
 if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'pyproject.toml'))) { $source = $PSScriptRoot }
 
-uv tool install --force --reinstall --python '>=3.12' $source
+uv tool install --compile-bytecode --force --reinstall --python '>=3.12' $source
 if ($LASTEXITCODE -ne 0) { throw 'uv tool install failed (is ltng still running?)' }
 uv tool update-shell
 

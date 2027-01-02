@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from ..protocol import DEFAULT_PORT, PROJECT_NAME, LtngError, version_key
-from . import connection, gitsend
+from . import gitsend
 from .config import Config, load_config, set_version
 
 TEMPLATE = """\
@@ -36,6 +36,13 @@ run = []
 [build]
 arch = "amd64"
 """
+
+
+def _connection():
+    # it loads TLS, HTTP and cryptography, which most commands do not need
+    from . import connection
+
+    return connection
 
 
 def add_parsers(subparsers) -> None:
@@ -107,7 +114,7 @@ def _init(args: argparse.Namespace) -> int:
 
 
 def _pair(args: argparse.Namespace) -> int:
-    connection.pair(args.host, args.port, args.code)
+    _connection().pair(args.host, args.port, args.code)
     print(f"Paired with {args.host}:{args.port}")
     return 0
 
@@ -117,37 +124,37 @@ def _config(args: argparse.Namespace) -> Config:
 
 
 def _keys_list(args: argparse.Namespace) -> int:
-    for key in connection.admin(_config(args), "keys-list")["keys"]:
+    for key in _connection().admin(_config(args), "keys-list")["keys"]:
         print(f"{key['id']}  {key['role']:5}  {key['user']}")
     return 0
 
 
 def _keys_invite(args: argparse.Namespace) -> int:
     config = _config(args)
-    code = connection.admin(config, "keys-invite", role=args.role)["code"]
+    code = _connection().admin(config, "keys-invite", role=args.role)["code"]
     print(f"Valid 15 minutes, one use. They run:\n  ltng pair {config.host} {code} --port {config.port}")
     return 0
 
 
 def _keys_remove(args: argparse.Namespace) -> int:
-    connection.admin(_config(args), "keys-remove", id=args.id)
+    _connection().admin(_config(args), "keys-remove", id=args.id)
     print(f"Removed {args.id}")
     return 0
 
 
 def _hook_set(args: argparse.Namespace) -> int:
-    secret = connection.admin(_config(args), "hook-set", url=args.url)["secret"]
+    secret = _connection().admin(_config(args), "hook-set", url=args.url)["secret"]
     print(f"Authorized {args.url}\nSecret it uses to check X-Ltng-Signature (shown once): {secret}")
     return 0
 
 
 def _hook_show(args: argparse.Namespace) -> int:
-    print(connection.admin(_config(args), "hook-show")["url"] or "No third-party program")
+    print(_connection().admin(_config(args), "hook-show")["url"] or "No third-party program")
     return 0
 
 
 def _hook_remove(args: argparse.Namespace) -> int:
-    connection.admin(_config(args), "hook-remove")
+    _connection().admin(_config(args), "hook-remove")
     print("Third-party program removed")
     return 0
 
@@ -172,7 +179,7 @@ def _deploy(args: argparse.Namespace) -> int:
     project = args.directory.resolve()
     path = project / "lightning.conf"
     config = load_config(path)
-    current = connection.admin(config, "status", project=config.name).get("current")
+    current = _connection().admin(config, "status", project=config.name).get("current")
     env = "dev" if args.dev else "prod"
     message = (args.message or "").strip()
     if env == "prod":
@@ -203,7 +210,7 @@ def _deploy(args: argparse.Namespace) -> int:
         archive = Path(temp) / "project.tar.gz"
         gitsend.build_archive(project, commit_id, config.protect, archive, program)
         print(f"Sending {config.name} {version}...")
-        reply = connection.deploy(config, {
+        reply = _connection().deploy(config, {
             "env": env, "project": config.name, "version": version, "version_name": config.version_name,
             "message": message, "commit": commit_id, "user": getpass.getuser(),
             "protect": list(config.protect), "exec": config.exec, "wait": config.wait, "check": config.check,

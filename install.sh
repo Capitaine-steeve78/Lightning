@@ -38,7 +38,10 @@ case ":$old_path:" in
 esac
 found=$(PATH=$old_path command -v ltng || true)
 if [ -n "$found" ] && [ "$found" != "$bin/ltng" ]; then
-    echo "Warning: an older ltng at $found comes first: remove it with 'uv tool uninstall lightning-deploy'."
+    # one installed with pip is a plain script naming its Python; uv tool makes a link
+    remove="uv tool uninstall lightning-deploy"
+    [ -L "$found" ] || remove="uv pip uninstall --python $(sed -n '1s/^#!//p' "$found") lightning-deploy"
+    echo "Warning: an older ltng at $found comes first. Remove it with: $remove"
 fi
 
 # an upgraded server: restart the receiver, if there is one

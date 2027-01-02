@@ -26,6 +26,14 @@ uv tool update-shell
 
 $found = Get-Command ltng -ErrorAction SilentlyContinue
 if ($found -and -not $found.Source.StartsWith($bin, [StringComparison]::OrdinalIgnoreCase)) {
-    Write-Warning "An older ltng at $($found.Source) comes first: remove it with 'uv tool uninstall lightning-deploy'."
+    # one installed with pip sits in a Python's Scripts folder, where `uv tool uninstall` does not look
+    $remove = 'uv tool uninstall lightning-deploy'
+    $dir = Split-Path $found.Source
+    if ((Split-Path $dir -Leaf) -eq 'Scripts') {
+        $python = Join-Path (Split-Path $dir) 'python.exe'   # a system Python
+        if (-not (Test-Path $python)) { $python = Join-Path $dir 'python.exe' }   # a virtual environment
+        $remove = "uv pip uninstall --python `"$python`" lightning-deploy"
+    }
+    Write-Warning "An older ltng at $($found.Source) comes first. Remove it with: $remove"
 }
 Write-Host "ltng is installed in $app. Open a new terminal to use it."

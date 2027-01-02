@@ -59,3 +59,4 @@ Service logs: the same with `ltng-<name>`.
 | `systemctl --user ... failed` (cannot connect to bus) | Log in directly as the user, not with `su`, and enable lingering. |
 | Services stop when you log out | `sudo loginctl enable-linger <user>`. |
 | `ltng: command not found` | Open a new shell. Still missing: run the install script again. |
+| `An older ltng ... comes first` | Run the command the warning gives. One installed with pip needs `uv pip uninstall --python <that python> lightning-deploy`, not `uv tool uninstall`. |

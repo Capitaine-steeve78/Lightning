@@ -35,7 +35,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          .\install.ps1
+          uv venv old
+          uv pip install --python old\Scripts\python.exe .
+          $env:Path = "$PWD\old\Scripts;$env:Path"
+          $out = (.\install.ps1 3>&1 | Out-String)
+          if ($out -notmatch 'uv pip uninstall --python') { throw "no advice for a pip install: $out" }
           $app = "$env:LOCALAPPDATA\Programs\Lightning"
           & "$app\bin\ltng.exe" --help
           & "$app\bin\ltng.exe" uninstall --confirm

@@ -42,7 +42,7 @@ and touch every project on that server. Give a key only to people you would give
 a shell as that user. Keys are not limited to one project.
 
 To revoke access: `ltng keys remove <id>`. It does not undo what that key already
-deployed.
+deployed. A third-party program set by that key stays active: `keys remove` says so.
 
 ## Root
 

@@ -128,6 +128,17 @@ def test_protected_data_survives(env):
         assert (app / "shared" / name).read_text() == text
 
 
+@pytest.mark.parametrize("path,protect", [("db.txt", ["db.txt"]), ("data/db", ["data/"])])
+def test_file_replaced_by_the_service_stays_the_data(env, path, protect):
+    deploy, app, _, _ = env
+    deploy("1", {path: "first", "main.py": "x"}, protect=protect)
+    (app / "current/tmp").write_text("saved")
+    os.replace(app / "current/tmp", app / "current" / path)  # how many programs save
+    deploy("2", protect=protect)
+    assert (app / "current" / path).read_text() == "saved"
+    assert (app / "shared" / path).read_text() == "saved"
+
+
 def test_newly_protected_path_moves_to_shared(env):
     deploy, app, fake, _ = env
     deploy("1")

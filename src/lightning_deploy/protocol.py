@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
+import tempfile
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # cryptography is slow to load: only the commands that sign or verify pay for it
@@ -26,6 +28,16 @@ VERSION = re.compile(r"v?\d{1,9}(\.\d{1,9}){0,3}")
 
 class LtngError(Exception):
     """An error whose message is shown to the user as is."""
+
+
+def write_atomic(path, data: bytes) -> None:
+    """Replace a file in one step; mkstemp creates it 0600."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    with os.fdopen(fd, "wb") as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(tmp, path)
 
 
 def version_key(version: str) -> tuple[int, ...]:

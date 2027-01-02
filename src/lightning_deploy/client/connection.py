@@ -67,6 +67,17 @@ def _connect(host: str, port: int, fingerprint: str) -> http.client.HTTPSConnect
     return conn
 
 
+def _printable(value):
+    """Server text goes to a terminal: no escape sequences or other control characters."""
+    if isinstance(value, str):
+        return "".join(c if c.isprintable() or c in "\n\t" else "?" for c in value)
+    if isinstance(value, list):
+        return [_printable(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _printable(item) for key, item in value.items()}
+    return value
+
+
 def _post(conn: http.client.HTTPSConnection, path: str, body, headers: dict) -> dict:
     try:
         conn.sock.settimeout(REPLY_TIMEOUT)
@@ -81,7 +92,7 @@ def _post(conn: http.client.HTTPSConnection, path: str, body, headers: dict) -> 
     finally:
         conn.close()
     try:
-        reply = json.loads(raw)
+        reply = _printable(json.loads(raw))
         if status == 200 and reply["ok"]:
             return reply
         error = str(reply["error"])
@@ -99,7 +110,7 @@ def pair(host: str, port: int, code: str) -> None:
     body = json.dumps({"secret": secret, "public": public, "user": getpass.getuser()}).encode()
     _post(_connect(host, port, fingerprint), "/pair", body, {"Content-Type": "application/json"})
     servers = _servers() | {f"{host}:{port}": fingerprint}
-    (_home() / "servers.json").write_text(json.dumps(servers, indent=2), encoding="utf-8")
+    protocol.write_atomic(_home() / "servers.json", json.dumps(servers, indent=2).encode())
 
 
 def _signed(config: Config, path: str, meta: dict, body, body_sha: str, size: int) -> dict:

@@ -50,7 +50,7 @@ def add_parsers(subparsers) -> None:
     init.set_defaults(func=_init)
     pair = subparsers.add_parser("pair", help="register your key on a receiver")
     pair.add_argument("host")
-    pair.add_argument("code", help="pairing code printed by the server")
+    pair.add_argument("code", nargs="?", help="pairing code; omit it to be asked, so that it stays out of process lists")
     pair.add_argument("--port", type=int, default=DEFAULT_PORT)
     pair.set_defaults(func=_pair)
     deploy = subparsers.add_parser("deploy", help="commit and send the project")
@@ -114,7 +114,7 @@ def _init(args: argparse.Namespace) -> int:
 
 
 def _pair(args: argparse.Namespace) -> int:
-    _connection().pair(args.host, args.port, args.code)
+    _connection().pair(args.host, args.port, args.code or _ask("Pairing code: "))
     print(f"Paired with {args.host}:{args.port}")
     return 0
 
@@ -132,13 +132,16 @@ def _keys_list(args: argparse.Namespace) -> int:
 def _keys_invite(args: argparse.Namespace) -> int:
     config = _config(args)
     code = _connection().admin(config, "keys-invite", role=args.role)["code"]
-    print(f"Valid 15 minutes, one use. They run:\n  ltng pair {config.host} {code} --port {config.port}")
+    print(f"Valid 15 minutes, one use. They run:\n  ltng pair {config.host} --port {config.port}\n"
+          f"and paste this code when asked:\n  {code}")
     return 0
 
 
 def _keys_remove(args: argparse.Namespace) -> int:
-    _connection().admin(_config(args), "keys-remove", id=args.id)
+    reply = _connection().admin(_config(args), "keys-remove", id=args.id)
     print(f"Removed {args.id}")
+    if reply.get("warning"):
+        print(f"Warning: {reply['warning']}")
     return 0
 
 

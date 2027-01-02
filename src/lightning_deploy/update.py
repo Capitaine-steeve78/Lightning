@@ -18,7 +18,10 @@ SCRIPT = "https://raw.githubusercontent.com/Capitaine-steeve78/Lightning/main/in
 def _after_exit(command: str) -> None:
     """Windows cannot touch a running program: a second window does the work once this one has ended."""
     command = f"Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue; Start-Sleep 2; {command}"
-    subprocess.Popen(["powershell", "-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+    # full path: Windows would look for a bare "powershell" in the current directory first
+    powershell = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
+                              "powershell.exe")
+    subprocess.Popen([powershell, "-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
                      creationflags=subprocess.CREATE_NEW_CONSOLE, cwd=tempfile.gettempdir())
 
 
@@ -42,9 +45,10 @@ def update(args: argparse.Namespace) -> int:
             script = response.read()
     except OSError as exc:
         raise LtngError(f"Cannot download the install script: {exc}") from None
-    # from a neutral directory: in a clone, the script would install that clone instead
-    if subprocess.run(["sh"], input=script, cwd=tempfile.gettempdir()).returncode:
-        raise LtngError("The update failed, see the messages above")
+    # from a new private directory: nobody else can put files where the script runs
+    with tempfile.TemporaryDirectory() as folder:
+        if subprocess.run(["sh"], input=script, cwd=folder).returncode:
+            raise LtngError("The update failed, see the messages above")
     return 0
 
 

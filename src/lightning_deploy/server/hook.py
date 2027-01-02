@@ -3,13 +3,12 @@
 import hashlib
 import hmac
 import json
-import os
 import secrets
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from ..protocol import LtngError
+from ..protocol import LtngError, write_atomic
 
 TIMEOUT = 30
 DECISIONS = ("allow", "refuse", "handled")
@@ -35,14 +34,18 @@ def url(state: Path) -> str | None:
     return (_load(state) or {}).get("url")
 
 
-def set_url(state: Path, address: object) -> str:
+def set_by(state: Path) -> str | None:
+    """The id of the key that authorized the program."""
+    return (_load(state) or {}).get("by")
+
+
+def set_url(state: Path, address: object, by: str | None = None) -> str:
     """Authorize `address`; return the secret that signs what is sent to it."""
     parts = urllib.parse.urlsplit(address) if isinstance(address, str) else None
     if not parts or parts.scheme not in ("http", "https") or not parts.hostname:
         raise LtngError("The address must be an http:// or https:// URL")
     secret = secrets.token_hex(32)
-    with os.fdopen(os.open(state / "hook.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
-        json.dump({"url": address, "secret": secret}, file)
+    write_atomic(state / "hook.json", json.dumps({"url": address, "secret": secret, "by": by}).encode())
     return secret
 
 

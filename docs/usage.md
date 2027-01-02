@@ -12,6 +12,15 @@ ltng update
 Updates Lightning to the latest version: see
 [installation.md](installation.md#upgrading).
 
+## uninstall
+
+```sh
+ltng uninstall [--confirm]
+```
+
+Removes Lightning from this machine: see
+[installation.md](installation.md#uninstalling).
+
 ## init
 
 ```sh

@@ -26,3 +26,9 @@ def test_update_runs_the_latest_script(monkeypatch):
         monkeypatch.setattr(update.os, "geteuid", lambda: os.stat(update.__file__).st_uid + 1)
         assert cli.main(["update"]) == 1
         assert len(calls) == 1
+
+
+def test_uninstall_refuses_what_the_script_did_not_install(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(update.sys, "prefix", str(tmp_path / ".venv"))
+    assert cli.main(["uninstall", "--confirm"]) == 1
+    assert "uv tool uninstall" in capsys.readouterr().err

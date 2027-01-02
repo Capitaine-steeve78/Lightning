@@ -27,9 +27,17 @@ jobs:
           "$HOME/.local/bin/ltng" --help
           sudo sh install.sh
           /usr/local/bin/ltng --help
+          sudo /usr/local/bin/ltng uninstall --confirm
+          test ! -e /opt/lightning && test ! -e /usr/local/bin/ltng
+          "$HOME/.local/bin/ltng" uninstall --confirm
+          test ! -e "$HOME/.local/share/lightning" && test ! -e "$HOME/.local/bin/ltng"
       - name: Install script (Windows)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
           .\install.ps1
-          & "$env:LOCALAPPDATA\Programs\Lightning\bin\ltng.exe" --help
+          $app = "$env:LOCALAPPDATA\Programs\Lightning"
+          & "$app\bin\ltng.exe" --help
+          & "$app\bin\ltng.exe" uninstall --confirm
+          Start-Sleep 20
+          if ((Test-Path "$app\tools") -or (Test-Path "$app\bin\ltng.exe")) { throw 'ltng is still there' }

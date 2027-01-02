@@ -128,6 +128,20 @@ If your `ltng` has no `update` command yet, run the install script again once.
 
 ## Uninstalling
 
-Delete the program folder and the `ltng` and `lightning` commands listed above.
-On a server, first run `systemctl --user disable --now ltng-receiver` (as root:
-`systemctl disable --now ltng-receiver`).
+```sh
+ltng uninstall       # root installation on the server: sudo ltng uninstall
+```
+
+It asks for confirmation (`--confirm` skips it), removes the program and, on a
+server, stops and removes the receiver. On Windows the removal finishes in a new
+window.
+
+It keeps:
+
+- deployed services, which keep running;
+- the receiver's data, keys and releases (`~/.local/share/ltng`, or
+  `/var/lib/ltng` for root);
+- your key and paired servers (`~/.ltng`);
+- UV.
+
+Delete those folders yourself if you want nothing left.

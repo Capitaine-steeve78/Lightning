@@ -8,6 +8,9 @@ from pathlib import Path, PurePosixPath
 from ..protocol import DEFAULT_PORT, PROJECT_NAME, LtngError, version_key
 
 
+HOST = re.compile(r"[\w:][\w.:%-]*")
+
+
 @dataclass(frozen=True)
 class Config:
     name: str
@@ -53,6 +56,9 @@ def load_config(path: Path) -> Config:
         raise LtngError(f"{path.name}: invalid project name {name!r} (lowercase letters, digits and '-')")
     version = get("project", "version", str)
     version_key(version)
+    host = get("server", "host", str)
+    if not HOST.fullmatch(host):
+        raise LtngError(f"{path.name}: [server] host {host!r} must be a host name or an IP address")
     port = get("server", "port", int, DEFAULT_PORT)
     wait = get("health", "wait", int, 10)
     if not 0 < port < 65536 or not 0 <= wait <= 600:
@@ -74,6 +80,6 @@ def load_config(path: Path) -> Config:
     if arch not in ("amd64", "arm64"):
         raise LtngError(f"{path.name}: [build] arch must be amd64 or arm64")
 
-    return Config(name, version, get("project", "version_name", str, ""), get("server", "host", str), port,
+    return Config(name, version, get("project", "version_name", str, ""), host, port,
                   get("service", "exec", str), tuple(protect), wait, get("health", "check", str, ""),
                   tuple(checks), arch)

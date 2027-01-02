@@ -13,7 +13,6 @@ import tempfile
 import threading
 import time
 import traceback
-from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -41,6 +40,14 @@ class _Refused(Exception):
         self.status, self.message = status, message
 
 
+def _shut(sock: socket.socket) -> None:
+    try:
+        # The plain socket method: SSLSocket.shutdown would drop TLS under the reading thread.
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
 class _Deadline:
     """Cuts the connection after a total time: a socket timeout alone lets a client trickle bytes forever."""
 
@@ -54,15 +61,19 @@ class _Deadline:
         self.timer.start()
 
     def _cut(self) -> None:
-        try:
-            # The plain socket method: SSLSocket.shutdown would drop TLS under the reading thread.
-            socket.socket.shutdown(self.sock, socket.SHUT_RDWR)
-        except OSError:
-            pass
+        _shut(self.sock)
 
     def cancel(self) -> None:
         if self.timer:
             self.timer.cancel()
+
+
+class _Slot:
+    """One open connection, and whether a paired key signed its request."""
+
+    def __init__(self, sock: socket.socket, address: str):
+        self.sock, self.address = sock, address
+        self.authenticated = self.evicted = False
 
 
 class _CappedLines:
@@ -83,10 +94,9 @@ class _CappedLines:
 class _Handler(http.server.BaseHTTPRequestHandler):
     server_version, sys_version = "ltng", ""
 
-    def __init__(self, sock, address, server, deadline: _Deadline):
-        self.deadline = deadline
+    def __init__(self, sock, address, server, deadline: _Deadline, slot: _Slot):
+        self.deadline, self.slot = deadline, slot
         self.unread = 0  # body bytes announced and not read yet
-        self.authenticated = False
         super().__init__(sock, address, server)
 
     def parse_request(self) -> bool:
@@ -135,7 +145,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         left = min(self.unread, protocol.MAX_ARCHIVE)
         if left <= 0:
             return
-        self.deadline.start(BODY_DEADLINE if self.authenticated else HEADER_DEADLINE)
+        self.deadline.start(BODY_DEADLINE if self.slot.authenticated else HEADER_DEADLINE)
         try:
             while left > 0 and (chunk := self.rfile.read1(min(CHUNK, left))):
                 left -= len(chunk)
@@ -189,7 +199,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _Refused(401, "Request expired: check the clock of this computer and of the server")
         if not protocol.verify(key["public"], signature, self.server.fingerprint, "POST", self.path, sent, nonce, meta_text, body_sha):
             raise _Refused(401, "Invalid signature")
-        self.authenticated = True
+        self.server.keep(self.slot)
         if not auth.use_nonce(self.server.state, key_id, nonce, int(sent)):
             raise _Refused(401, "Request already received")
         try:
@@ -199,7 +209,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         return key, meta, body_sha
 
     def _require(self, key: dict, right: str) -> None:
-        if right not in auth.ROLES.get(key["role"], ()):
+        if not auth.may(key, right):
             raise _Refused(403, f"Your key has the {key['role']!r} role, which does not allow this")
 
     def _admin(self) -> tuple[int, dict]:
@@ -220,7 +230,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return 200, {"ok": True, "code": auth.new_pairing_code(state, str(meta.get("role")), by=key_id)}
             if action == "keys-remove":
                 removed = str(meta.get("id"))
-                auth.remove_key(state, removed)
+                auth.remove_key(state, removed, by=key_id)
                 if hook.set_by(state) != removed:
                     return 200, {"ok": True}
                 return 200, {"ok": True, "warning": "This key had set the third-party program, which is still active: "
@@ -230,7 +240,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if action == "hook-show":
                 return 200, {"ok": True, "url": hook.url(state)}
             if action == "hook-remove":
-                hook.remove(state)
+                hook.remove(state, by=key_id)
                 return 200, {"ok": True}
         except protocol.LtngError as exc:
             raise _Refused(400, str(exc)) from None
@@ -244,17 +254,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if env not in ("dev", "prod"):
             raise _Refused(400, "Invalid metadata: env")
         self._require(key, f"deploy-{env}")
-        meta["user"] = key["user"]  # who launched it, as paired, not as claimed
+        # who launched it, as paired, not as claimed
+        meta["user"], meta["key"] = key["user"], self.headers[protocol.H_KEY]
         if length > MAX_ARCHIVE:
             raise _Refused(413, "Archive too large")
         if not self.server.deploying.acquire(blocking=False):
             raise _Refused(409, "Another deployment is running, try again later")
         try:
-            return self._install(meta, length, body_sha, self.headers[protocol.H_KEY])
+            return self._install(meta, length, body_sha)
         finally:
             self.server.deploying.release()
 
-    def _install(self, meta: dict, length: int, body_sha: str, key_id: str) -> tuple[int, dict]:
+    def _install(self, meta: dict, length: int, body_sha: str) -> tuple[int, dict]:
         with tempfile.NamedTemporaryFile(dir=self.server.state, prefix="upload-", suffix=".tar.gz") as file:
             digest = hashlib.sha256()
             self.deadline.start(BODY_DEADLINE)
@@ -270,7 +281,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if not hmac.compare_digest(digest.hexdigest(), body_sha):
                 raise _Refused(400, "The archive does not match its signed hash")
             # an upload can last minutes: the key may have been removed meanwhile
-            key = auth.find_key(self.server.state, key_id)
+            key = auth.find_key(self.server.state, meta["key"])
             if key is None:
                 raise _Refused(401, "Your key was removed during the upload: nothing was installed")
             self._require(key, f"deploy-{meta['env']}")
@@ -294,7 +305,7 @@ class _Server(http.server.ThreadingHTTPServer):
         self.context.load_cert_chain(cert, key)
         self.state, self.install, self.allow_public = state, install, allow_public
         self.deploying = threading.Lock()
-        self.connections = Counter()
+        self.connections: dict[socket.socket, _Slot] = {}  # oldest first
         self.connections_lock = threading.Lock()
         super().__init__(("0.0.0.0", port), _Handler)
 
@@ -305,33 +316,53 @@ class _Server(http.server.ThreadingHTTPServer):
         return False
 
     def process_request(self, request, client_address):
-        address = client_address[0]
+        # a local user owns the whole loopback network: it counts as one address
+        address = "127.0.0.1" if client_address[0].startswith("127.") else client_address[0]
         with self.connections_lock:
-            full = self.connections.total() >= MAX_CONNECTIONS or self.connections[address] >= MAX_PER_ADDRESS
-            if not full:
-                self.connections[address] += 1
-        if full:
+            same = [(key, slot) for key, slot in self.connections.items() if slot.address == address]
+            crowd = same if len(same) >= MAX_PER_ADDRESS else list(self.connections.items())
+            full = crowd is same or len(crowd) >= MAX_CONNECTIONS
+            # a stranger that holds a connection open gives way: silence must not lock out the paired keys
+            oldest = next(((key, slot) for key, slot in crowd if not slot.authenticated), None) if full else None
+            if oldest:
+                oldest[1].evicted = True
+                _shut(oldest[1].sock)
+                del self.connections[oldest[0]]
+            if not full or oldest:
+                self.connections[request] = _Slot(request, address)
+        if full and not oldest:
             self.shutdown_request(request)
         else:
             super().process_request(request, client_address)
+
+    def keep(self, slot: _Slot) -> None:
+        """A paired key signed this request: it is no longer evicted."""
+        with self.connections_lock:
+            if slot.evicted:
+                raise _Refused(503, "Too many connections, try again")
+            slot.authenticated = True
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
             with self.connections_lock:
-                self.connections[client_address[0]] -= 1
-                self.connections += Counter()  # drop zero entries
+                self.connections.pop(request, None)
 
     def finish_request(self, request, client_address):
         # Handshake here, in the connection's thread, so that it cannot block accept().
         request.settimeout(IO_TIMEOUT)
-        with self.context.wrap_socket(request, server_side=True, do_handshake_on_connect=False) as tls:
+        with self.connections_lock:
+            slot = self.connections.get(request)
+            if slot is None:  # evicted already
+                return
+            slot.sock = tls = self.context.wrap_socket(request, server_side=True, do_handshake_on_connect=False)
+        with tls:
             deadline = _Deadline(tls)
             deadline.start(HEADER_DEADLINE)
             try:
                 tls.do_handshake()
-                _Handler(tls, client_address, self, deadline)
+                _Handler(tls, client_address, self, deadline, slot)
             finally:
                 deadline.cancel()
 

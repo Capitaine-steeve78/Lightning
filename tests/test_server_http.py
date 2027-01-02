@@ -138,7 +138,7 @@ def test_bad_public_key(server, tmp_path):
 
 def test_deploy(server, key, install, tmp_path):
     assert post(server, "/deploy", BODY, signed(key)) == (200, {"ok": True, "message": "deployed"})
-    assert install.calls == [({"project": "demo", "env": "prod", "user": "lu"}, BODY)]
+    assert install.calls == [({"project": "demo", "env": "prod", "user": "lu", "key": p.key_id(p.public_text(key))}, BODY)]
     assert not list(tmp_path.glob("*.tar.gz"))
 
 
@@ -252,13 +252,35 @@ def test_slow_client_is_cut(server, monkeypatch):
             assert tls.recv(100) == b""
 
 
-def test_connection_cap_per_address(server, monkeypatch):
-    monkeypatch.setattr(server_http, "MAX_PER_ADDRESS", 2)
-    held = [socket.create_connection(("127.0.0.1", server.server_port), timeout=5) for _ in range(2)]
-    with socket.create_connection(("127.0.0.1", server.server_port), timeout=5) as extra:
-        assert extra.recv(1) == b""
+@pytest.mark.parametrize("limit, sources", [
+    ("MAX_PER_ADDRESS", ["127.0.0.1", "127.0.0.2", "127.0.0.3"]),  # loopback counts as one address
+    ("MAX_CONNECTIONS", ["127.0.0.1"] * 3),
+])
+def test_silent_connections_give_way(server, key, monkeypatch, limit, sources):
+    monkeypatch.setattr(server_http, limit, 3)
+    held = [socket.create_connection(("127.0.0.1", server.server_port), timeout=5, source_address=(source, 0))
+            for source in sources]
+    assert post(server, "/deploy", BODY, signed(key))[0] == 200
+    assert held[0].recv(1) == b""  # only the oldest was closed
+    held[2].settimeout(0.2)
+    with pytest.raises(TimeoutError):
+        held[2].recv(1)
     for sock in held:
         sock.close()
+
+
+def test_signed_connections_are_not_evicted(server, key, install, monkeypatch):
+    monkeypatch.setattr(server_http, "MAX_CONNECTIONS", 1)
+    install.release.clear()
+    first = []
+    thread = threading.Thread(target=lambda: first.append(post(server, "/deploy", BODY, signed(key))))
+    thread.start()
+    assert install.entered.wait(10)
+    with socket.create_connection(("127.0.0.1", server.server_port), timeout=5) as extra:
+        assert extra.recv(1) == b""
+    install.release.set()
+    thread.join(10)
+    assert first[0][0] == 200
 
 
 @pytest.mark.parametrize(

@@ -8,7 +8,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from ..protocol import DEFAULT_PORT, PROJECT_NAME, LtngError, version_key
+from ..protocol import DEFAULT_PORT, PROJECT_NAME, LtngError, printable, version_key
 from . import gitsend
 from .config import Config, load_config, set_version
 
@@ -48,9 +48,8 @@ def _connection():
 def add_parsers(subparsers) -> None:
     init = subparsers.add_parser("init", help="create lightning.conf")
     init.set_defaults(func=_init)
-    pair = subparsers.add_parser("pair", help="register your key on a receiver")
+    pair = subparsers.add_parser("pair", help="register your key on a receiver (asks for the pairing code)")
     pair.add_argument("host")
-    pair.add_argument("code", nargs="?", help="pairing code; omit it to be asked, so that it stays out of process lists")
     pair.add_argument("--port", type=int, default=DEFAULT_PORT)
     pair.set_defaults(func=_pair)
     deploy = subparsers.add_parser("deploy", help="commit and send the project")
@@ -114,7 +113,7 @@ def _init(args: argparse.Namespace) -> int:
 
 
 def _pair(args: argparse.Namespace) -> int:
-    _connection().pair(args.host, args.port, args.code or _ask("Pairing code: "))
+    _connection().pair(args.host, args.port, _ask("Pairing code: "))
     print(f"Paired with {args.host}:{args.port}")
     return 0
 
@@ -147,6 +146,8 @@ def _keys_remove(args: argparse.Namespace) -> int:
 
 def _hook_set(args: argparse.Namespace) -> int:
     secret = _connection().admin(_config(args), "hook-set", url=args.url)["secret"]
+    if args.url.lower().startswith("http://") and not re.match(r"(?i)http://(127\.|localhost[:/]|\[::1\])", args.url + "/"):
+        print("Warning: over http://, others on the network can read what is sent to it. Prefer https://")
     print(f"Authorized {args.url}\nSecret it uses to check X-Ltng-Signature (shown once): {secret}")
     return 0
 
@@ -184,6 +185,10 @@ def _deploy(args: argparse.Namespace) -> int:
     config = load_config(path)
     current = _connection().admin(config, "status", project=config.name).get("current")
     env = "dev" if args.dev else "prod"
+    added = gitsend.new_files(project, config.protect)
+    if added:
+        more = f"\n  ... and {len(added) - 20} more" if len(added) > 20 else ""
+        print("New files that will be committed and sent:\n  " + "\n  ".join(map(printable, added[:20])) + more)
     message = (args.message or "").strip()
     if env == "prod":
         config = _choose_version(config, current, path, args.confirm)
@@ -226,5 +231,5 @@ def _deploy(args: argparse.Namespace) -> int:
         try:
             gitsend.push(project)
         except LtngError as exc:
-            print(f"Deployed, but not pushed: {exc}")
+            print(f"Deployed, but not pushed: {printable(str(exc))}")
     return 0

@@ -53,6 +53,8 @@ git config --global user.email "you@example.com"
 
 Your private key and the list of paired servers are kept in `~/.ltng`
 (`%USERPROFILE%\.ltng` on Windows). Set `LTNG_HOME` to use another folder.
+It must be private: inside your user folder on Windows, writable only by you on
+Linux. `ltng` refuses it otherwise.
 
 ## Server
 
@@ -68,7 +70,7 @@ your `PATH`: the receiver keeps that `PATH` for itself and for your services.
 
 Options:
 
-- `--port N`: listen on another port. Then use `ltng pair <host> <code> --port N`,
+- `--port N`: listen on another port. Then use `ltng pair <host> --port N`,
   and set `port` in `lightning.conf`.
 - `--allow-public`: accept clients from public addresses (not recommended, see
   [security.md](security.md)).
@@ -98,15 +100,21 @@ Units are system units in `/etc/systemd/system`, and state is in `/var/lib/ltng`
 Read the root caveat in [security.md](security.md).
 
 `LTNG_STATE` overrides the state folder. `ltng server install` writes it into
-the receiver's unit; set the same value when you run `ltng server pair`.
+the receiver's unit; set the same value when you run `ltng server pair`. The
+folder must belong to the receiver's user and be closed to the others
+(`chmod 700`); for root, only root may be able to write in the folders above it.
+The receiver refuses to start otherwise.
 
 ## Pair
 
 On the PC:
 
 ```sh
-ltng pair <host> <code>
+ltng pair <host>
 ```
+
+It asks for the code: other users of a PC can read command lines, so it is not an
+argument.
 
 If the code expired, run `ltng server pair` on the server. To give someone else
 access, see [usage.md](usage.md#keys).

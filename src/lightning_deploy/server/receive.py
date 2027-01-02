@@ -7,7 +7,7 @@ import socket
 from pathlib import Path
 
 from ..protocol import LtngError, write_atomic
-from . import hook, release
+from . import auth, hook, release
 
 KEEP_HANDLED = 3
 
@@ -27,6 +27,9 @@ def receive(state: Path, meta: dict, archive: Path, run: release.Runner = releas
         # where the files will be if it answers "handled"
         "archive": str(kept), "sha256": sha,
     })
+    # the answer can take a while: the key may have been removed meanwhile
+    if not auth.may(auth.find_key(state, meta["key"]), f"deploy-{meta['env']}"):
+        raise LtngError("Your key was removed while the third-party program was answering: nothing was installed")
     because = f" ({reason})" if reason else ""
     if decision == "allow":
         return release.install(state, meta, archive, run)

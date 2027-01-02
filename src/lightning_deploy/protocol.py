@@ -30,6 +30,17 @@ class LtngError(Exception):
     """An error whose message is shown to the user as is."""
 
 
+def printable(value):
+    """Text we did not write goes to a terminal: no escape sequences or other control characters."""
+    if isinstance(value, str):
+        return "".join(c if c.isprintable() or c in "\n\t" else "?" for c in value)
+    if isinstance(value, list):
+        return [printable(item) for item in value]
+    if isinstance(value, dict):
+        return {key: printable(item) for key, item in value.items()}
+    return value
+
+
 def write_atomic(path, data: bytes) -> None:
     """Replace a file in one step; mkstemp creates it 0600."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")

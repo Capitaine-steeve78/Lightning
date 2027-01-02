@@ -19,6 +19,8 @@ Service logs: the same with `ltng-<name>`.
 | `Request expired: check the clock ...` | Synchronize both clocks (5 minutes of difference at most). |
 | `Your key has the 'dev' role, which does not allow this` | Use `--dev`, or ask an admin for another role. |
 | `... is damaged: delete it and pair again` | Delete the named file in `~/.ltng`. |
+| `LTNG_HOME must be inside ...` / `Other users can change ...` | Move the folder into your user folder (Windows), or `chmod 700` it (Linux). |
+| `Too many connections, try again` | Something on the network floods the receiver. Try again, and look at its log. |
 | Connection closed at once from a public address | The receiver refuses it (see its log). Use a VPN. |
 
 ## Before sending
@@ -55,6 +57,7 @@ Service logs: the same with `ltng-<name>`.
 | Message or symptom | What to do |
 |--------------------|------------|
 | `uv is not in PATH` | Install UV for this user. |
+| `Other users can read or change ...` / `Other users can change ...` | See `LTNG_STATE` in [installation.md](installation.md#root). |
 | `This installation belongs to another user` | Clone and install Lightning as root itself. |
 | `systemctl --user ... failed` (cannot connect to bus) | Log in directly as the user, not with `su`, and enable lingering. |
 | Services stop when you log out | `sudo loginctl enable-linger <user>`. |

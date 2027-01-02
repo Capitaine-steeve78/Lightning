@@ -11,8 +11,10 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
 import time
+import unicodedata
 from pathlib import Path
 
 from cryptography import x509
@@ -62,6 +64,16 @@ def _locked(state: Path):
         os.close(fd)
 
 
+@contextlib.contextmanager
+def admin_lock(state: Path, by: str | None):
+    """The lock, for a change asked by key `by` (None: the server console)."""
+    with _locked(state):
+        # checked again under the lock: the key may have been removed since its request was signed
+        if by and not may(_load(state / "keys.json").get(by), "manage"):
+            raise protocol.LtngError("Your key no longer has the admin role")
+        yield
+
+
 def _load(path: Path) -> dict:
     try:
         return json.loads(path.read_bytes())
@@ -108,10 +120,7 @@ def new_pairing_code(state: Path, role: str = "admin", by: str | None = None) ->
         raise protocol.LtngError(f"Unknown role {role!r}: choose {', '.join(ROLES)}")
     der = ensure_certificate(state)[2]
     secret = secrets.token_hex(16)
-    with _locked(state):
-        # checked again under the lock: the asking key may have been removed since the request was signed
-        if by and (key := _load(state / "keys.json").get(by)) is None or by and key.get("role", "admin") != "admin":
-            raise protocol.LtngError("Your key no longer has the admin role")
+    with admin_lock(state, by):
         _save(state / "pairing.json", {"hash": _digest(secret), "expires": time.time() + PAIRING_TTL, "role": role})
     return f"{secret}-{protocol.fingerprint(der)}"
 
@@ -122,6 +131,12 @@ def valid_public_key(public: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _plain_name(user: str) -> str:
+    """ASCII only, so that two names that look the same are the same."""
+    letters = "".join(c for c in unicodedata.normalize("NFKD", user) if not unicodedata.combining(c))
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", letters).strip("-") or "user"
 
 
 def pair(state: Path, secret: str, public: str, user: str) -> bool:
@@ -139,8 +154,9 @@ def pair(state: Path, secret: str, public: str, user: str) -> bool:
         keys = _load(state / "keys.json")
         had_admin = _has_admin(keys)
         # a name says who deployed: nobody may take another key's name
-        taken = {key["user"].casefold() for i, key in keys.items() if i != protocol.key_id(public)}
-        base, number = user, 2
+        taken = {_plain_name(key["user"]).casefold() for i, key in keys.items() if i != protocol.key_id(public)}
+        base, number = _plain_name(user), 2
+        user = base
         while user.casefold() in taken:
             user, number = f"{base}-{number}", number + 1
         keys[protocol.key_id(public)] = {"public": public, "user": user, "role": pending.get("role", "admin")}
@@ -161,12 +177,16 @@ def find_key(state: Path, key_id: str) -> dict | None:
     return list_keys(state).get(key_id)
 
 
+def may(key: dict | None, right: str) -> bool:
+    return key is not None and right in ROLES.get(key.get("role", "admin"), ())
+
+
 def _has_admin(keys: dict) -> bool:
     return any(key.get("role", "admin") == "admin" for key in keys.values())
 
 
-def remove_key(state: Path, key_id: str) -> None:
-    with _locked(state):
+def remove_key(state: Path, key_id: str, by: str | None = None) -> None:
+    with admin_lock(state, by):
         keys = _load(state / "keys.json")
         if key_id not in keys:
             raise protocol.LtngError(f"No key {key_id!r}")

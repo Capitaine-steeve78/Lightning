@@ -82,6 +82,7 @@ def test_config(tmp_path):
     ('protect = ["data/"]', 'protect = ["."]'),
     ("port = 7420", "port = true"),
     ("[server]", "[srv]"),
+    ('host = "127.0.0.1"', 'host = "a\\u001b[2J"'),
     ("[project]", "[project"),
 ])
 def test_config_invalid(tmp_path, old, new):
@@ -91,7 +92,7 @@ def test_config_invalid(tmp_path, old, new):
         config.load_config(path)
 
 
-SECRETS = [".env", ".env.prod", "sub/.ENV", "server.pem", "sub/id_rsa", "id_ed25519.pub", "cfg/.env/x", "data/db.txt"]
+SECRETS = ["deploy.key", "id_ecdsa", "sub/id_dsa.bak", "a.P12", "a.pfx", ".env", ".env.prod", "sub/.ENV", "server.pem", "sub/id_rsa", "id_ed25519.pub", "cfg/.env/x", "data/db.txt"]
 
 
 @pytest.mark.parametrize("tracked", [False, True])
@@ -305,10 +306,13 @@ def test_cli_init_pair_deploy(tmp_path, server, monkeypatch, capsys):
     assert cli.main(["init", "-C", str(root)]) == 1
     text = (root / "lightning.conf").read_text(encoding="utf-8").replace("7420", str(server.port))
     (root / "lightning.conf").write_text(text, encoding="utf-8")
-    assert cli.main(["pair", "127.0.0.1", f"s-{server.fingerprint}", "--port", str(server.port)]) == 0
+    answers = iter([f"s-{server.fingerprint}"])
+    assert cli.main(["pair", "127.0.0.1", "--port", str(server.port)]) == 0
 
     answers = iter(["n"])
+    capsys.readouterr()
     assert cli.main(["deploy", "-C", str(root)]) == 1
+    assert "sent:\n  lightning.conf\n  main.py\n" in capsys.readouterr().out
     assert [r[0].split()[1] for r in server.requests] == [b"/pair", b"/admin"]  # asked its status, sent nothing
 
     server.reply = (409, {"ok": False, "error": "busy"})
